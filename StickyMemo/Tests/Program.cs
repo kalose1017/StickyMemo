@@ -620,6 +620,45 @@ static class Program
     }
 
     /// <summary>예시 메모로 사용 가이드에 넣을 화면을 만든다. 실제 메모나 바탕 화면은 찍지 않는다.</summary>
+    /// <summary>예시 메모 하나를 모든 형식으로 내보낸다. 결과 화면은 Guide/make-export-shots.py가 만든다.</summary>
+    static void GuideExport(string output)
+    {
+        var photo = new DrawingVisual();
+        using (var dc = photo.RenderOpen())
+        {
+            dc.DrawRectangle(new LinearGradientBrush(Color.FromRgb(0x8F, 0xC9, 0xF2), Color.FromRgb(0xFD, 0xE7, 0xC8), 90), null, new Rect(0, 0, 640, 300));
+            dc.DrawEllipse(new SolidColorBrush(Color.FromRgb(0xFF, 0xD1, 0x66)), null, new Point(470, 90), 42, 42);
+            dc.DrawGeometry(new SolidColorBrush(Color.FromRgb(0x6F, 0xA5, 0x8C)), null, Geometry.Parse("M0,220 L170,80 L330,220 L450,130 L640,240 L640,300 L0,300 Z"));
+            dc.DrawGeometry(new SolidColorBrush(Color.FromRgb(0x3E, 0x7C, 0x63)), null, Geometry.Parse("M0,260 C160,210 300,290 420,250 S580,230 640,260 L640,300 L0,300 Z"));
+        }
+        var bmp = new RenderTargetBitmap(640, 300, 96, 96, PixelFormats.Pbgra32); bmp.Render(photo);
+        var picture = Core.ImportImage(bmp); picture.Zone = 1; picture.Width = 220; picture.Height = 103;
+        var note = new Note
+        {
+            Title = "제주 여행 준비", TwoRowToolbar = true, Height = 740, Left = 320, Top = 10, Images = { picture },
+            Body =
+            {
+                new() { Spans = { new Span { Text = "토요일 아침 8시", Bold = true }, new Span { Text = " 공항에서 " }, new Span { Text = "만나기", Underline = true } } },
+                new() { Level = 1, Spans = { new Span { Text = "신분증, 충전기" } } },
+                new() { Level = 1, Spans = { new Span { Text = "우산", Strike = true }, new Span { Text = " 비 안 옴" } } },
+                new() { Spans = { new Span { Text = "숙소 와이파이 " }, new Span { Secure = new SecureText { Cipher = SecureBox.Protect("sample-1234") } } } },
+            },
+            Tasks = new() { new() { Text = "렌터카 예약" }, new() { Text = "숙소에 도착 시간 알리기" } },
+            Done = { new() { Text = "항공권 예매", Done = new DateTime(2026, 12, 28) } },
+            Schedule = new() { new() { Year = 2027, Items = { new() { Month = 1, Day = 9, EndYear = 2027, EndMonth = 1, EndDay = 11, Text = "제주 여행" } } } },
+            Anniversaries = new() { new() { Month = 1, Day = 11, StartYear = 2022, Text = "결혼기념일" } },
+        };
+        Core.Notes.Add(note);
+        Core.Today = () => new DateTime(2026, 12, 30);
+        var w = Core.OpenNote(note); Pump(400); w.SetChromeVisible(true); Pump(200);
+        var e = (FrameworkElement)w.Content;
+        var b = new RenderTargetBitmap((int)(e.ActualWidth * 2.5), (int)(e.ActualHeight * 2.5), 240, 240, PixelFormats.Pbgra32); b.Render(e);
+        using (var s = File.Create(Path.Combine(output, "export-note.png"))) { var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(b)); enc.Save(s); }
+        var folder = Directory.CreateDirectory(Path.Combine(output, "files")).FullName;
+        foreach (var f in Exporter.Formats) WaitFor(Exporter.WriteAsync(ExportDoc.From(note, new ExportOptions()), Path.Combine(folder, Exporter.FileName(note) + f.Ext)));
+        Core.Today = () => DateTime.Today;
+    }
+
     static void GuideShots(string output)
     {
         void Snap(FrameworkElement e, string name)
@@ -1749,6 +1788,7 @@ static class Program
                     case "range": TestRange(output, dir); break;       // 연속 일정
                     case "hint": TestHint(); break;                    // 빈 메모의 안내 문구
                     case "startup": TestStartup(dir); break;           // Windows 시작 시 자동 실행
+                    case "guide-export": GuideExport(output); break;   // 사용 가이드에 넣을 내보내기 예시 만들기(테스트 아님)
                     case "guide": GuideShots(output); break;           // 사용 가이드에 넣을 화면 만들기(테스트 아님)
                     case "rename": TestRename(output); break;          // 예전 이름에서 메모와 자동 실행 이어받기
                     case "done": TestDone(output, dir); break;         // 업무 완료와 완료 목록

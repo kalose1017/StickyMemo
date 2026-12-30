@@ -2,7 +2,7 @@
 
 바탕 화면에 띄워 두는 Windows용 스티커 메모 앱입니다. 글뿐 아니라 업무표, 일정표, 기념일, 이미지, 그림을 메모 하나에 함께 담을 수 있습니다.
 
-**[⬇ StickyMemo 2.0 다운로드 (zip, 약 55MB)](https://github.com/kalose1017/StickyMemo/raw/main/StickyMemo/%EB%B0%B0%ED%8F%AC/StickyMemo_2.0.zip)**
+**[⬇ StickyMemo 2.0 다운로드 (zip, 약 56MB)](https://github.com/kalose1017/StickyMemo/raw/main/StickyMemo/%EB%B0%B0%ED%8F%AC/StickyMemo_2.0.zip)**
 
 <p align="center">
   <img src="StickyMemo/Guide/images/overview.png" width="300" alt="업무표와 일정표가 있는 메모">
@@ -134,8 +134,55 @@
 
 <img src="StickyMemo/Guide/images/export.png" width="300" alt="내보내기 창">
 
-- 메모의 메뉴(`⋯`)에서 `내보내기`를 누르고, 글로 복사하거나 파일 형식을 골라 저장합니다. PPT는 한 장에 모두 담습니다.
-- 이미지, 완료한 업무, 보안 상자의 내용을 넣을지 고를 수 있습니다. 보안 상자의 내용을 넣은 파일은 암호화되지 않아 누구나 읽을 수 있습니다.
+메모 하나를 파일로 저장하거나 글로 복사합니다.
+
+1. 메모의 메뉴(`⋯`)에서 `내보내기`를 누릅니다.
+2. 파일 형식을 고릅니다.
+3. `넣을 내용`에서 이미지, 완료한 업무, 보안 상자의 내용을 넣을지 고릅니다. 메모에 있는 것만 나옵니다.
+4. 아래쪽 저장 단추를 누르고 저장할 곳을 정합니다. 저장한 뒤 나오는 알림을 누르면 파일이 열립니다.
+
+파일 대신 글로 가져가려면 `전체 복사`를 누르고 다른 프로그램에 붙여 넣으세요. 업무표가 있으면 `업무만 복사`도 나옵니다. 이미지는 복사되지 않습니다.
+
+> 보안 상자의 내용을 넣은 파일은 암호화되지 않아 누구나 읽을 수 있습니다.
+
+#### 예시: 메모 하나를 형식마다 내보낸 결과
+
+<img src="StickyMemo/Guide/images/export-note.png" width="300" alt="예시 메모">
+
+위의 메모를 실제로 내보내면 아래처럼 됩니다.
+
+| 형식 | 업무표, 일정표, 기념일 | 글 서식 | 이미지 | 이럴 때 좋습니다 |
+|---|---|---|---|---|
+| PDF | 표 | 그대로 | 파일 안에 | 인쇄하거나 그대로 보여 줄 때 |
+| Word (docx) | 표 | 그대로 | 파일 안에 | Word에서 이어서 고칠 때 |
+| 한글 (hwpx) | 표 | 그대로 | 파일 안에 | 한글에서 이어서 고칠 때 |
+| PPT (pptx) | 표 | 그대로 | 파일 안에 | 한 장으로 발표할 때 |
+| HTML | 표 | 그대로 | 파일 안에 | 브라우저로 볼 때 |
+| MD | 목록 | 밑줄만 빠짐 | 따로 만든 폴더에 | Markdown을 쓰는 앱에 넣을 때 |
+| TXT | 목록 | 빠짐 | 빠짐 | 글만 필요할 때 |
+
+**PDF, Word, 한글, HTML**: 거의 같은 모습입니다. Word와 한글 파일은 글과 표를 바로 고칠 수 있습니다.
+
+| PDF | Word |
+|---|---|
+| <img src="StickyMemo/Guide/images/export-pdf.png" width="400" alt="PDF 결과"> | <img src="StickyMemo/Guide/images/export-docx.png" width="400" alt="Word 결과"> |
+| **한글** | **HTML** |
+| <img src="StickyMemo/Guide/images/export-hwpx.png" width="400" alt="한글 결과"> | <img src="StickyMemo/Guide/images/export-html.png" width="400" alt="HTML 결과"> |
+
+**PPT**: 내용을 모두 슬라이드 한 장에 담습니다. 많으면 단을 나누고 글자를 줄이므로, 긴 메모는 글자가 많이 작아질 수 있습니다.
+
+<img src="StickyMemo/Guide/images/export-pptx.png" width="600" alt="PPT 결과">
+
+**MD, TXT**: MD는 서식을 기호로 적고, 이미지는 옆에 생기는 `제주 여행 준비_이미지` 폴더에 넣습니다. 파일을 옮길 때 폴더도 함께 옮기세요. TXT에는 글만 남으며, `전체 복사`로 붙여 넣는 글도 이와 같습니다.
+
+| MD | TXT |
+|---|---|
+| <img src="StickyMemo/Guide/images/export-md.png" width="340" alt="MD 결과"> | <img src="StickyMemo/Guide/images/export-txt.png" width="340" alt="TXT 결과"> |
+
+- 보안 상자는 `[보안 상자]`라고만 적힙니다. `보안 상자의 내용`을 고르면 내용이 그대로 들어갑니다.
+- 완료한 업무는 고를 때만 완료한 날짜와 함께 들어갑니다.
+- 기념일의 시작 연도는 `(2022년부터)`로 적힙니다. 날마다 바뀌는 `D-12`와 `5주년`은 넣지 않습니다.
+- 메모의 색과 글자 크기는 옮겨지지 않습니다.
 
 ### 휴지통
 
