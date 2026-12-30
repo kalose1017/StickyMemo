@@ -6,7 +6,7 @@ using System.Windows.Media;
 namespace StickyMemo;
 
 /// <summary>
-/// 본문, 작업 항목, 일정표, 기념일의 위아래 순서를 관리한다.
+/// 본문, 업무표, 일정표, 기념일의 위아래 순서를 관리한다.
 /// 메모는 이미지 자리와 블록이 번갈아 쌓이고, 이미지 자리로 시작해 이미지 자리로 끝난다.
 /// </summary>
 class BlockFlow

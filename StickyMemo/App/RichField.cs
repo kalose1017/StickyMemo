@@ -5,7 +5,7 @@ using System.Windows.Input;
 
 namespace StickyMemo;
 
-/// <summary>작업, 일정, 기념일에 쓰는 서식 입력 칸. 길거나 Alt+Enter로 줄을 나누면 높이가 늘어난다.</summary>
+/// <summary>업무, 일정, 기념일에 쓰는 서식 입력 칸. 길거나 Alt+Enter로 줄을 나누면 높이가 늘어난다.</summary>
 public class RichField : RichTextBox
 {
     public static readonly DependencyProperty IsEmptyProperty =
@@ -13,9 +13,12 @@ public class RichField : RichTextBox
 
     public bool IsEmpty { get => (bool)GetValue(IsEmptyProperty); private set => SetValue(IsEmptyProperty, value); }
 
+    /// <summary>줄을 나누지 않는다. 보안 상자에 쓴다.</summary>
+    internal bool SingleLine { get; init; }
+
     public RichField(List<Span> spans)
     {
-        AcceptsReturn = false; // Enter는 다음 작업 추가에 쓴다.
+        AcceptsReturn = false; // Enter는 다음 업무 추가에 쓴다.
         AcceptsTab = false;
         var tight = new Style(typeof(Paragraph));
         tight.Setters.Add(new Setter(Block.MarginProperty, new Thickness(0)));
@@ -43,9 +46,9 @@ public class RichField : RichTextBox
 
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
-        // Enter만 누르면 다음 작업이 추가되므로, 같은 칸에서 줄을 바꿀 때는 Alt나 Shift를 함께 누른다.
+        // Enter만 누르면 다음 업무가 추가되므로, 같은 칸에서 줄을 바꿀 때는 Alt나 Shift를 함께 누른다.
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
-        if (key == Key.Enter && Keyboard.Modifiers is (ModifierKeys.Alt or ModifierKeys.Shift))
+        if (!SingleLine && key == Key.Enter && Keyboard.Modifiers is (ModifierKeys.Alt or ModifierKeys.Shift))
         {
             InsertText("\n");
             e.Handled = true;
@@ -57,6 +60,7 @@ public class RichField : RichTextBox
     /// <summary>선택한 글을 바꾸거나 커서 자리에 글을 넣는다. 줄바꿈도 그대로 넣는다.</summary>
     internal void InsertText(string text)
     {
+        if (SingleLine) text = Lines(text).Replace('\n', ' ');
         var lines = (text == "\n" ? text : Lines(text)).Split('\n');
         BeginChange();
         try
@@ -77,7 +81,7 @@ public class RichField : RichTextBox
 
     public List<Span> GetSpans() => RichText.Read(Document).SelectMany(p => p.Spans).ToList();
 
-    void SetSpans(List<Span> spans)
+    internal void SetSpans(List<Span> spans)
     {
         RichText.Write(Document, new List<Para> { new() { Spans = spans } });
         UpdateEmpty();

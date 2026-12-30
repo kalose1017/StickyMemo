@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="StickyMemo" Icon="app.ico" WindowStyle="None" AllowsTransparency="True" Background="Transparent"
-        MinWidth="270" MinHeight="200" Foreground="{DynamicResource NoteFg}"
+        MinWidth="270" MinHeight="228" Foreground="{DynamicResource NoteFg}"
         FontFamily="{StaticResource TextFont}" UseLayoutRounding="True" AllowDrop="True">
   <WindowChrome.WindowChrome>
     <!-- 그림자 여백 12 + 카드 가장자리 6 -->
@@ -85,7 +85,7 @@
 
         <AdornerDecorator x:Name="TextHost" Grid.Row="2">
           <RichTextBox x:Name="Editor" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource NoteFg}"
-                       CaretBrush="{DynamicResource NoteFg}" FontSize="14.5" Padding="11,4,6,6" AcceptsTab="True"
+                       CaretBrush="{DynamicResource NoteFg}" FontSize="14.5" Padding="11,4,6,6" AcceptsTab="True" IsDocumentEnabled="True"
                        VerticalScrollBarVisibility="Auto" SpellCheck.IsEnabled="False" AutomationProperties.Name="메모 내용">
             <RichTextBox.Template>
               <ControlTemplate TargetType="RichTextBox">
@@ -140,19 +140,24 @@
         </DockPanel>
 
         <Border Grid.Row="2" x:Name="Toolbar" Background="{DynamicResource NotePill}" CornerRadius="18" Padding="8,4" Margin="8,4,8,10" MaxWidth="290">
-          <UniformGrid Rows="1">
-            <ToggleButton x:Name="BoldButton" Style="{StaticResource Tool}" Content="&#xE8DD;" ToolTip="굵게 (Ctrl+B)" Click="Bold_Click"/>
-            <ToggleButton x:Name="ItalicButton" Style="{StaticResource Tool}" Content="&#xE8DB;" ToolTip="기울임꼴 (Ctrl+I)" Click="Italic_Click"/>
-            <ToggleButton x:Name="UnderlineButton" Style="{StaticResource Tool}" Content="&#xE8DC;" ToolTip="밑줄 (Ctrl+U)" Click="Underline_Click"/>
-            <ToggleButton x:Name="StrikeButton" Style="{StaticResource Tool}" Content="&#xEDE0;" ToolTip="취소선 (Ctrl+T)" Click="Strike_Click"/>
-            <ToggleButton x:Name="BulletButton" Style="{StaticResource Tool}" Content="&#xE8FD;" ToolTip="글머리 기호 (Ctrl+Shift+L)" Click="Bullet_Click"/>
-            <Button Style="{StaticResource Tool}" Content="&#xE8B9;" ToolTip="이미지 추가" Click="Image_Click"/>
-            <Button Style="{StaticResource Tool}" Content="&#xE76D;" ToolTip="그리기" Click="Draw_Click"/>
-            <Button Style="{StaticResource Tool}" Content="&#xE722;" ToolTip="화면 캡처 (Ctrl+Shift+S)" Click="Capture_Click"/>
-            <Button Style="{StaticResource Tool}" Content="&#xE9D5;" ToolTip="작업 항목 넣기" Click="Tasks_Click"/>
-            <Button Style="{StaticResource Tool}" Content="&#xE787;" ToolTip="일정표 넣기" Click="Schedule_Click"/>
-            <Button Style="{StaticResource Tool}" Content="&#xEB51;" ToolTip="기념일 넣기" Click="Anniversary_Click"/>
-          </UniformGrid>
+          <StackPanel>
+            <UniformGrid Rows="1">
+              <ToggleButton x:Name="BoldButton" Style="{StaticResource Tool}" Content="&#xE8DD;" ToolTip="굵게 (Ctrl+B)" Click="Bold_Click"/>
+              <ToggleButton x:Name="ItalicButton" Style="{StaticResource Tool}" Content="&#xE8DB;" ToolTip="기울임꼴 (Ctrl+I)" Click="Italic_Click"/>
+              <ToggleButton x:Name="UnderlineButton" Style="{StaticResource Tool}" Content="&#xE8DC;" ToolTip="밑줄 (Ctrl+U)" Click="Underline_Click"/>
+              <ToggleButton x:Name="StrikeButton" Style="{StaticResource Tool}" Content="&#xEDE0;" ToolTip="취소선 (Ctrl+T)" Click="Strike_Click"/>
+              <ToggleButton x:Name="BulletButton" Style="{StaticResource Tool}" Content="&#xE8FD;" ToolTip="글머리 기호 (Ctrl+Shift+L)" Click="Bullet_Click"/>
+              <Button Style="{StaticResource Tool}" Content="&#xE72E;" ToolTip="보안 상자 넣기" Click="Secure_Click"/>
+            </UniformGrid>
+            <UniformGrid Rows="1">
+              <Button Style="{StaticResource Tool}" Content="&#xE8B9;" ToolTip="이미지 추가" Click="Image_Click"/>
+              <Button Style="{StaticResource Tool}" Content="&#xE76D;" ToolTip="그리기" Click="Draw_Click"/>
+              <Button Style="{StaticResource Tool}" Content="&#xE722;" ToolTip="화면 캡처 (Ctrl+Shift+S)" Click="Capture_Click"/>
+              <Button Style="{StaticResource Tool}" Content="&#xE9D5;" ToolTip="업무표 넣기" Click="Tasks_Click"/>
+              <Button Style="{StaticResource Tool}" Content="&#xE787;" ToolTip="일정표 넣기" Click="Schedule_Click"/>
+              <Button Style="{StaticResource Tool}" Content="&#xEB51;" ToolTip="기념일 넣기" Click="Anniversary_Click"/>
+            </UniformGrid>
+          </StackPanel>
         </Border>
       </Grid>
     </Border>

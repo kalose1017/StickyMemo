@@ -13,6 +13,14 @@ public class Span
     public bool Italic { get; set; }
     public bool Underline { get; set; }
     public bool Strike { get; set; }
+    public SecureText? Secure { get; set; } // 보안 상자. 글자 조각이면 null이고, 상자면 Text가 비어 있다.
+}
+
+/// <summary>본문 속 보안 상자. 내용은 암호화한 값만 갖는다.</summary>
+public class SecureText
+{
+    public string Label { get; set; } = ""; // 이름표가 있던 때의 값. 메모를 열면 상자 앞의 글로 옮긴다.
+    public string Cipher { get; set; } = "";
 }
 
 /// <summary>한 문단. Level이 1 이상이면 글머리 기호의 들여쓰기 단계.</summary>
@@ -48,10 +56,10 @@ public abstract class RichLine
     }
 }
 
-/// <summary>작업 항목 하나. 번호는 목록에서의 순서로 정해진다.</summary>
+/// <summary>업무 하나. 번호는 목록에서의 순서로 정해진다.</summary>
 public class TaskItem : RichLine { }
 
-/// <summary>완료한 작업.</summary>
+/// <summary>완료한 업무.</summary>
 public class DoneTask : RichLine
 {
     public DateTime Done { get; set; }
@@ -149,6 +157,7 @@ public class Note
     public double Top { get; set; } = double.NaN;
     public double Width { get; set; } = 344;  // 그림자 여백 포함
     public double Height { get; set; } = 364;
+    public bool TwoRowToolbar { get; set; } // 기능바가 한 줄이던 1.2까지의 메모는 false. 처음 열 때 한 번 늘린다.
     public bool IsOpen { get; set; }
     public bool AlwaysOnTop { get; set; }
     public DateTime Created { get; set; } = DateTime.Now;
@@ -156,12 +165,12 @@ public class Note
     public List<Para> Body { get; set; } = new();
     public List<NoteImage> Images { get; set; } = new();
     public SourceInfo? Source { get; set; }
-    public List<TaskItem>? Tasks { get; set; }           // null이면 작업 항목을 넣지 않은 메모
-    public List<DoneTask> Done { get; set; } = new();    // 완료한 작업. 최근에 끝낸 것이 앞에 온다.
+    public List<TaskItem>? Tasks { get; set; }           // null이면 업무표를 넣지 않은 메모
+    public List<DoneTask> Done { get; set; } = new();    // 완료한 업무. 최근에 끝낸 것이 앞에 온다.
     public List<ScheduleYear>? Schedule { get; set; }    // null이면 일정표를 넣지 않은 메모
     public List<Anniversary>? Anniversaries { get; set; } // null이면 기념일을 넣지 않은 메모
     public bool ScheduleFirst { get; set; }              // 예전 버전의 순서 값. Order가 없을 때만 쓴다.
-    public List<string>? Order { get; set; }             // 본문, 작업 항목, 일정표, 기념일의 위아래 순서
+    public List<string>? Order { get; set; }             // 본문, 업무표, 일정표, 기념일의 위아래 순서
 
     public List<string> Blocks()
     {
@@ -175,7 +184,7 @@ public class Note
     [JsonIgnore]
     public string PlainText => Title == "" ? BodyText : Title + "\n" + BodyText;
 
-    /// <summary>제목을 뺀 본문, 작업, 일정, 기념일.</summary>
+    /// <summary>제목을 뺀 본문, 업무, 일정, 기념일.</summary>
     [JsonIgnore]
     public string BodyText
     {
@@ -186,7 +195,7 @@ public class Note
             {
                 if (sb.Length > 0) sb.Append('\n');
                 if (p.Level > 0) sb.Append(' ', (p.Level - 1) * 2).Append("• ");
-                foreach (var s in p.Spans) sb.Append(s.Text);
+                foreach (var s in p.Spans) sb.Append(s.Secure == null ? s.Text : $"[{s.Secure.Label} {SecureBox.Mask}]".Replace("[ ", "["));
             }
             for (int i = 0; i < Tasks?.Count; i++) sb.Append($"\n{i + 1}. {Tasks[i].Text}");
             foreach (var y in (Schedule ?? new()).OrderBy(y => y.Year))
@@ -200,12 +209,12 @@ public class Note
         }
     }
 
-    /// <summary>검색할 때만 본문 뒤에 붙이는 완료한 작업.</summary>
+    /// <summary>검색할 때만 본문 뒤에 붙이는 완료한 업무.</summary>
     [JsonIgnore]
     public string DoneText => string.Concat(Done.Select(d => $"\n완료: {d.Text}"));
 
     [JsonIgnore]
-    public bool IsEmpty => string.IsNullOrWhiteSpace(Title) && Images.Count == 0 && Tasks == null && Schedule == null && Anniversaries == null && Body.All(p => p.Spans.All(s => string.IsNullOrWhiteSpace(s.Text)));
+    public bool IsEmpty => string.IsNullOrWhiteSpace(Title) && Images.Count == 0 && Tasks == null && Schedule == null && Anniversaries == null && Body.All(p => p.Spans.All(s => s.Secure == null && string.IsNullOrWhiteSpace(s.Text)));
 
     public bool Matches(string query) =>
         query.Split(' ', StringSplitOptions.RemoveEmptyEntries).All(word =>

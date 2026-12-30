@@ -41,10 +41,11 @@ static class RichText
             bool u = underline || Has(inline.TextDecorations, TextDecorationLocation.Underline);
             bool s = strike || Has(inline.TextDecorations, TextDecorationLocation.Strikethrough);
             if (inline is System.Windows.Documents.Span span) { ReadInlines(span.Inlines, u, s, para); continue; }
+            if (inline is InlineUIContainer { Tag: SecureText box }) { para.Spans.Add(new Span { Secure = new() { Cipher = box.Cipher } }); continue; }
             var text = inline is Run run ? run.Text : inline is LineBreak ? "\n" : "";
             if (text == "") continue;
             bool b = inline.FontWeight.ToOpenTypeWeight() >= 600, i = inline.FontStyle != FontStyles.Normal;
-            if (para.Spans.LastOrDefault() is { } last && last.Bold == b && last.Italic == i && last.Underline == u && last.Strike == s)
+            if (para.Spans.LastOrDefault() is { Secure: null } last && last.Bold == b && last.Italic == i && last.Underline == u && last.Strike == s)
                 last.Text += text;
             else
                 para.Spans.Add(new Span { Text = text, Bold = b, Italic = i, Underline = u, Strike = s });
@@ -60,6 +61,12 @@ static class RichText
             var p = new Paragraph();
             foreach (var s in para.Spans)
             {
+                if (s.Secure != null)
+                {
+                    if (s.Secure.Label != "") p.Inlines.Add(new Run(s.Secure.Label + " "));
+                    p.Inlines.Add(SecureBox.Container(new() { Cipher = s.Secure.Cipher }));
+                    continue;
+                }
                 var parts = s.Text.Split('\n');
                 for (int i = 0; i < parts.Length; i++)
                 {

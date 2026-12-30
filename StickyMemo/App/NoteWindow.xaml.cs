@@ -23,6 +23,7 @@ public partial class NoteWindow : Window
     {
         Note = note;
         InitializeComponent();
+        if (!note.TwoRowToolbar) { note.Height += 28; note.TwoRowToolbar = true; } // 늘어난 한 줄만큼 내용이 가려지지 않게 한다.
         Width = note.Width;
         Height = note.Height;
         if (double.IsNaN(note.Left) || double.IsNaN(note.Top)) WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -54,12 +55,19 @@ public partial class NoteWindow : Window
 
         Editor.TextChanged += (_, _) =>
         {
+            SecureBox.Restore(Editor.Document);
             _textDirty = true;
             note.Modified = DateTime.Now;
             UpdateHintAndTitle();
             _links.Rescan();
             Core.MarkDirty();
         };
+        Editor.AddHandler(SecureBox.EditedEvent, new RoutedEventHandler((_, _) =>
+        {
+            _textDirty = true;
+            note.Modified = DateTime.Now;
+            Core.MarkDirty();
+        }));
         TitleBox.TextChanged += (_, _) =>
         {
             note.Title = TitleBox.Text;
@@ -68,7 +76,7 @@ public partial class NoteWindow : Window
             Core.NotifyChanged();
         };
         TitleBox.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Editor.Focus(); e.Handled = true; } };
-        // 서식 단추와 단축키는 마지막으로 입력하던 칸(본문, 작업, 일정)에 적용한다.
+        // 서식 단추와 단축키는 마지막으로 입력하던 칸(본문, 업무, 일정)에 적용한다.
         AddHandler(System.Windows.Controls.Primitives.TextBoxBase.SelectionChangedEvent, new RoutedEventHandler((_, _) => UpdateToolbar()));
         AddHandler(Keyboard.GotKeyboardFocusEvent, new KeyboardFocusChangedEventHandler((_, e) => { if (e.NewFocus is RichTextBox box) SetActive(box); }));
         Editor.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, e) =>
@@ -137,7 +145,7 @@ public partial class NoteWindow : Window
     }
 
     const double FoldedMargin = 6;      // 접었을 때 내용 아래에 남기는 여백
-    static readonly double FullMinHeight = 200;
+    static readonly double FullMinHeight = 228;
     double _folded;                     // 지금 접혀 있는 높이. 펼쳐져 있으면 0
     double _lift;                       // 화면 아래를 넘지 않으려고 펼칠 때 올린 만큼
     double _liftedTop;
@@ -220,7 +228,7 @@ public partial class NoteWindow : Window
         Title = first.Length > 60 ? first[..60] : first;
     }
 
-    // ---- 작업 항목 / 일정표 ----
+    // ---- 업무표 / 일정표 ----
 
     void Tasks_Click(object s, RoutedEventArgs e) => Sections.InsertTasks();
     void Schedule_Click(object s, RoutedEventArgs e) => Sections.InsertSchedule();
@@ -256,7 +264,7 @@ public partial class NoteWindow : Window
 
     void QueueGrow() => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, GrowToFit);
 
-    /// <summary>이미지, 작업, 일정이 잘리지 않도록 창을 늘린다. 화면 높이를 넘으면 그때부터 스크롤한다.</summary>
+    /// <summary>이미지, 업무, 일정이 잘리지 않도록 창을 늘린다. 화면 높이를 넘으면 그때부터 스크롤한다.</summary>
     void GrowToFit()
     {
         if (!_ready || WindowState != WindowState.Normal || (Note.Tasks == null && Note.Schedule == null && Note.Anniversaries == null && Note.Images.Count == 0)) return;
@@ -324,8 +332,8 @@ public partial class NoteWindow : Window
 
     RichTextBox? _active;
 
-    /// <summary>서식을 적용할 칸. 그 칸이 삭제됐으면 본문으로 돌아간다.</summary>
-    RichTextBox Active => _active is { IsLoaded: true } ? _active : Editor;
+    /// <summary>서식을 적용할 칸. 그 칸이 삭제됐거나 가려졌으면 본문으로 돌아간다.</summary>
+    RichTextBox Active => _active is { IsLoaded: true, IsVisible: true } ? _active : Editor;
 
     internal void SetActive(RichTextBox box) { _active = box; UpdateToolbar(); }
 
@@ -337,7 +345,7 @@ public partial class NoteWindow : Window
         UnderlineButton.IsChecked = RichText.HasDecoration(sel, TextDecorationLocation.Underline);
         StrikeButton.IsChecked = RichText.HasDecoration(sel, TextDecorationLocation.Strikethrough);
         BulletButton.IsChecked = sel.Start.Paragraph?.Parent is ListItem;
-        BulletButton.IsEnabled = Active == Editor; // 작업과 일정은 한 줄이라 글머리 기호가 없다.
+        BulletButton.IsEnabled = Active == Editor; // 업무와 일정은 한 줄이라 글머리 기호가 없다.
         BulletButton.Opacity = BulletButton.IsEnabled ? 1 : 0.4;
     }
 
@@ -360,6 +368,39 @@ public partial class NoteWindow : Window
     void Underline_Click(object s, RoutedEventArgs e) => Format("Underline");
     void Strike_Click(object s, RoutedEventArgs e) => Format("Strike");
     void Bullet_Click(object s, RoutedEventArgs e) => Format("Bullet");
+
+    void Secure_Click(object s, RoutedEventArgs e) => InsertSecureBox();
+
+    /// <summary>커서 자리에, 글과 같은 줄로 보안 상자를 넣는다.</summary>
+    internal SecureBox InsertSecureBox()
+    {
+        var container = SecureBox.Container(new());
+        var box = (SecureBox)container.Child;
+        Editor.BeginChange();
+        try
+        {
+            var at = Editor.Selection.End;
+            if (at.Paragraph == null) Editor.Document.Blocks.Add(new Paragraph(container));
+            else if (at.Parent is Run run)
+            {
+                // 글 가운데면 뒷부분을 같은 서식의 조각으로 나눠 그 사이에 넣는다.
+                var rest = new TextRange(at, run.ContentEnd).Text;
+                run.SiblingInlines.InsertAfter(run, container);
+                if (rest != "")
+                {
+                    var tail = new Run(rest) { FontWeight = run.FontWeight, FontStyle = run.FontStyle, TextDecorations = run.TextDecorations };
+                    new TextRange(at, run.ContentEnd).Text = "";
+                    container.SiblingInlines.InsertAfter(container, tail);
+                }
+            }
+            else if (at.GetAdjacentElement(LogicalDirection.Backward) is Inline before && before.Parent == at.Parent) before.SiblingInlines.InsertAfter(before, container);
+            else if (at.GetAdjacentElement(LogicalDirection.Forward) is Inline after && after.Parent == at.Parent) after.SiblingInlines.InsertBefore(after, container);
+            else at.Paragraph.Inlines.Add(container);
+        }
+        finally { Editor.EndChange(); }
+        box.FocusContent();
+        return box;
+    }
 
     // ---- 키보드 ----
 

@@ -52,7 +52,7 @@
             <DockPanel>
               <TextBlock Text="&#xE721;" FontFamily="{StaticResource Icons}" Foreground="{DynamicResource NoteAccent}" VerticalAlignment="Center" Margin="13,0,4,0"/>
               <Grid>
-                <TextBlock x:Name="SearchHint" Text="메모, 작업, 일정 검색" Foreground="{DynamicResource NoteSub}" VerticalAlignment="Center" Margin="6,0" IsHitTestVisible="False"/>
+                <TextBlock x:Name="SearchHint" Text="메모, 업무, 일정 검색" Foreground="{DynamicResource NoteSub}" VerticalAlignment="Center" Margin="6,0" IsHitTestVisible="False"/>
                 <TextBox x:Name="Search" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource NoteFg}" CaretBrush="{DynamicResource NoteFg}"
                          VerticalContentAlignment="Center" Padding="2,0" Margin="0,0,12,0" FontSize="13" TextChanged="Search_TextChanged" AutomationProperties.Name="메모 검색"/>
               </Grid>

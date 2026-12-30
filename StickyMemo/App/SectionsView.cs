@@ -9,7 +9,7 @@ using System.Windows.Threading;
 
 namespace StickyMemo;
 
-/// <summary>메모 안의 작업 항목, 일정표, 기념일을 만든다. 놓이는 순서는 BlockFlow가 정한다.</summary>
+/// <summary>메모 안의 업무표, 일정표, 기념일을 만든다. 놓이는 순서는 BlockFlow가 정한다.</summary>
 class SectionsView
 {
     readonly NoteWindow _w;
@@ -100,7 +100,7 @@ class SectionsView
 
     void RemoveTasks()
     {
-        if ((_note.Done.Count > 0 || _note.Tasks!.Any(t => t.Text.Trim() != "")) && !Confirm("작업 항목을 삭제할까요?")) return;
+        if ((_note.Done.Count > 0 || _note.Tasks!.Any(t => t.Text.Trim() != "")) && !Confirm("업무표를 삭제할까요?")) return;
         _w.Collapse(() =>
         {
             _note.Tasks = null;
@@ -127,7 +127,7 @@ class SectionsView
         Changed();
     }
 
-    // ---- 작업 항목 ----
+    // ---- 업무표 ----
 
     UIElement BuildTasks(List<TaskItem> tasks)
     {
@@ -138,7 +138,7 @@ class SectionsView
         _taskRows.MouseLeftButtonUp += (_, _) => _taskRows.ReleaseMouseCapture();
         _taskRows.LostMouseCapture += (_, _) => EndDrag();
 
-        return Section(BlockFlow.Tasks, "작업 항목", new[] { Icon("\uE710", "작업 추가", AddTask), Icon("\uE74D", "작업 항목 전체 삭제", RemoveTasks, 12) }, new StackPanel { Children = { BuildDone(), _taskRows } }, _doneButton);
+        return Section(BlockFlow.Tasks, "업무표", new[] { Icon("\uE710", "업무 추가", AddTask), Icon("\uE74D", "업무표 전체 삭제", RemoveTasks, 12) }, new StackPanel { Children = { BuildDone(), _taskRows } }, _doneButton);
     }
 
     Grid TaskRow(TaskItem task)
@@ -162,7 +162,7 @@ class SectionsView
         gripArea.MouseLeftButtonDown += StartDrag;
         Put(row, badge, 1);
 
-        var text = Field(task, "작업 내용", AddTask);
+        var text = Field(task, "업무 내용", AddTask);
         text.PreviewKeyDown += (_, e) =>
         {
             if (Keyboard.Modifiers != ModifierKeys.Alt || e.SystemKey is not (Key.Up or Key.Down)) return;
@@ -173,7 +173,7 @@ class SectionsView
         };
         FirstLine(text);
         Put(row, text, 2);
-        Put(row, FirstLine(Icon("\uE711", "작업 삭제", () =>
+        Put(row, FirstLine(Icon("\uE711", "업무 삭제", () =>
         {
             _note.Tasks!.Remove(task);
             _taskRows!.Children.Remove(row);
@@ -182,7 +182,7 @@ class SectionsView
         }, 10)), 3);
         Put(row, gripArea, 4);
         Button complete = null!;
-        complete = Icon("\uEA3A", "작업 완료", () => Complete(task, row, complete, text), 15);
+        complete = Icon("\uEA3A", "업무 완료", () => Complete(task, row, complete, text), 15);
         complete.HorizontalAlignment = HorizontalAlignment.Right;
         complete.Width = 22;
         Put(row, FirstLine(complete), 0);
@@ -190,7 +190,7 @@ class SectionsView
         return row;
     }
 
-    // ---- 완료한 작업 ----
+    // ---- 완료한 업무 ----
 
     static readonly TimeSpan CompleteDelay = TimeSpan.FromMilliseconds(500);
 
@@ -246,12 +246,12 @@ class SectionsView
         if (_note.Tasks == null || !_note.Tasks.Remove(task)) return;
         _note.Done.Insert(0, new DoneTask { Text = task.Text, Spans = task.Spans, Done = DateTime.Now });
         if (_taskRows!.Children.Cast<Grid>().FirstOrDefault(r => r.Tag == task) is { } row) _taskRows.Children.Remove(row);
-        Renumber(); // 뒤의 작업들이 한 단계씩 올라온다.
+        Renumber(); // 뒤의 업무들이 한 단계씩 올라온다.
         ShowDone();
         Changed();
     }
 
-    /// <summary>완료한 작업을 할 일 목록의 맨 아래로 되돌린다.</summary>
+    /// <summary>완료한 업무를 할 일 목록의 맨 아래로 되돌린다.</summary>
     void Restore(DoneTask done)
     {
         if (!_note.Done.Remove(done)) return;
@@ -298,16 +298,16 @@ class SectionsView
         int count = _note.Done.Count;
         _doneButton.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
         _doneButton.Content = $"완료 {count}";
-        _doneButton.ToolTip = _doneOpen ? "완료한 작업 닫기" : "완료한 작업 보기";
+        _doneButton.ToolTip = _doneOpen ? "완료한 업무 닫기" : "완료한 업무 보기";
         _doneButton.SetResourceReference(Control.BackgroundProperty, _doneOpen ? "NotePill" : "NoteBg");
         _doneButton.SetResourceReference(Control.ForegroundProperty, _doneOpen ? "NotePillFg" : "NoteAccent");
         _donePanel.Visibility = _doneOpen && count > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (_donePanel.Visibility != Visibility.Visible) { _donePanel.Child = null; return; }
 
         double offset = (_donePanel.Child as DockPanel)?.Children.OfType<ScrollViewer>().First().VerticalOffset ?? 0;
-        var title = Label("완료한 작업", 13, "NoteAccent");
+        var title = Label("완료한 업무", 13, "NoteAccent");
         title.FontWeight = FontWeights.SemiBold;
-        var top = new DockPanel { LastChildFill = false, Children = { title, Right(Icon("\uE711", "완료한 작업 닫기", ToggleDone, 10)), Right(Icon("\uE74D", "완료한 작업 모두 지우기", ClearDone, 12)) } };
+        var top = new DockPanel { LastChildFill = false, Children = { title, Right(Icon("\uE711", "완료한 업무 닫기", ToggleDone, 10)), Right(Icon("\uE74D", "완료한 업무 모두 지우기", ClearDone, 12)) } };
         DockPanel.SetDock(top, Dock.Top);
         var list = new StackPanel();
         foreach (var day in _note.Done.GroupBy(d => d.Done.Date))
@@ -349,7 +349,7 @@ class SectionsView
 
     void ClearDone()
     {
-        if (!Confirm("완료한 작업을 모두 지울까요?")) return;
+        if (!Confirm("완료한 업무를 모두 지울까요?")) return;
         _note.Done.Clear();
         AfterDoneRemoved();
     }
@@ -878,7 +878,7 @@ class SectionsView
         return new StackPanel { Margin = new Thickness(15, 2, 13, 6), Children = { header, content } };
     }
 
-    /// <summary>한 줄의 둥근 바탕. 작업은 옅은 색으로 채우고 일정은 테두리만 그린다.</summary>
+    /// <summary>한 줄의 둥근 바탕. 업무는 옅은 색으로 채우고 일정은 테두리만 그린다.</summary>
     static void Back(Grid row, bool filled)
     {
         var back = new Border { CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(filled ? 0 : 1), IsHitTestVisible = false };

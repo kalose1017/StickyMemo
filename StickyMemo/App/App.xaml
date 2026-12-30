@@ -104,7 +104,7 @@
       <Setter Property="HorizontalContentAlignment" Value="Center"/>
     </Style>
 
-    <!-- 작업 항목과 일정표의 입력 칸 -->
+    <!-- 업무표와 일정표의 입력 칸 -->
     <Style x:Key="NoteField" TargetType="TextBox">
       <Setter Property="Foreground" Value="{DynamicResource NoteFg}"/>
       <Setter Property="CaretBrush" Value="{DynamicResource NoteFg}"/>
