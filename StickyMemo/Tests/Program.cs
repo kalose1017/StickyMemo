@@ -1,0 +1,1143 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Documents;
+using System.Windows.Ink;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using StickyMemo;
+using System.Windows.Controls;
+using Span = StickyMemo.Span;
+
+// 실제 창을 띄워 기능을 확인한다. 사용법: StickyMemo.Tests <결과 이미지를 둘 폴더> [sections images drawing blocks]
+static class Program
+{
+    static int _failed;
+
+    static void Check(string name, bool ok, string detail = "")
+    {
+        Console.WriteLine($"{(ok ? "PASS" : "FAIL")}  {name}{(ok ? "" : "  " + detail)}");
+        if (!ok) _failed++;
+    }
+
+    static void Pump(int ms = 60)
+    {
+        var frame = new DispatcherFrame();
+        var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(ms) };
+        timer.Tick += (_, _) => { timer.Stop(); frame.Continue = false; };
+        timer.Start();
+        Dispatcher.PushFrame(frame);
+    }
+
+    static void Shot(Window w, string path)
+    {
+        Pump(150);
+        var dpi = VisualTreeHelper.GetDpi(w);
+        var root = (FrameworkElement)w.Content;
+        var b = new RenderTargetBitmap((int)(root.ActualWidth * dpi.DpiScaleX), (int)(root.ActualHeight * dpi.DpiScaleY), dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        b.Render(root);
+        var enc = new PngBitmapEncoder();
+        enc.Frames.Add(BitmapFrame.Create(b));
+        using var s = File.Create(path);
+        enc.Save(s);
+    }
+
+    static TextRange Find(NoteWindow w, string text)
+    {
+        for (var p = w.Editor.Document.ContentStart; p != null; p = p.GetNextContextPosition(LogicalDirection.Forward))
+        {
+            if (p.GetPointerContext(LogicalDirection.Forward) != TextPointerContext.Text) continue;
+            int i = p.GetTextInRun(LogicalDirection.Forward).IndexOf(text, StringComparison.Ordinal);
+            if (i >= 0) return new TextRange(p.GetPositionAtOffset(i), p.GetPositionAtOffset(i + text.Length));
+        }
+        throw new Exception("없는 글자: " + text);
+    }
+
+    static void Select(NoteWindow w, string text) { var r = Find(w, text); w.Editor.Selection.Select(r.Start, r.End); }
+
+    static Span? SpanOf(Note n, string text) => n.Body.SelectMany(p => p.Spans).FirstOrDefault(s => s.Text.Contains(text));
+
+    static IEnumerable<T> All<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var c = VisualTreeHelper.GetChild(root, i);
+            if (c is T t) yield return t;
+            foreach (var x in All<T>(c)) yield return x;
+        }
+    }
+
+    static void Click(DependencyObject root, string tip, int index = 0) =>
+        All<Button>(root).Where(b => (b.ToolTip as string) == tip).ElementAt(index).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+
+    static void TestSections(string output, string dir)
+    {
+        var w = Core.NewNote(null);
+        var n = w.Note;
+        w.SetColor("Ocean");
+        w.TitleBox.Text = "이번 주 계획";
+        w.Editor.AppendText("금요일까지 정리하기");
+        w.Left = 300; w.Top = 60;
+        Click(w, "작업 항목 넣기"); Pump();
+        Click(w, "작업 추가"); Click(w, "작업 추가"); Pump();
+        var names = new[] { "보고서 작성", "발표자료 준비", "분석자료 확인" };
+        var fields = All<RichField>(w.Root).ToList();
+        for (int i = 0; i < 3; i++) fields[i].Text = names[i];
+        Pump();
+        string Order() => string.Join(",", n.Tasks!.Select(t => t.Text));
+        string Shown() => string.Join(",", All<Grid>(w.Root).Where(g => g.Tag is TaskItem).Select(g => ((TextBlock)((Border)g.Children[0]).Child).Text + ((RichField)g.Children[1]).Text));
+        Check("작업 추가와 번호", Shown() == "1보고서 작성,2발표자료 준비,3분석자료 확인", Shown());
+        // 작업 글의 서식: 선택한 부분에만, 본문에는 영향 없이
+        void Pick(RichField f, int from, int length)
+        {
+            var run = f.Document.ContentStart;
+            while (run.GetPointerContext(LogicalDirection.Forward) != TextPointerContext.Text) run = run.GetNextContextPosition(LogicalDirection.Forward);
+            f.Selection.Select(run.GetPositionAtOffset(from), run.GetPositionAtOffset(from + length));
+            w.SetActive(f);
+        }
+        Check("서식 없는 항목은 글만 저장", n.Tasks!.All(t => t.Spans == null));
+        Pick(fields[0], 0, 3);
+        w.HandleKey(Key.B, ModifierKeys.Control); w.HandleKey(Key.U, ModifierKeys.Control);
+        Check("작업에 굵게와 밑줄", n.Tasks[0].Spans is [{ Text: "보고서", Bold: true, Underline: true, Strike: false }, { Text: " 작성", Bold: false, Underline: false }]);
+        fields[2].SelectAll(); w.SetActive(fields[2]);
+        w.HandleKey(Key.I, ModifierKeys.Control); w.HandleKey(Key.T, ModifierKeys.Control);
+        Check("작업에 기울임과 취소선", n.Tasks[2].Spans is [{ Text: "분석자료 확인", Italic: true, Strike: true }] && w.StrikeButton.IsChecked == true && w.ItalicButton.IsChecked == true);
+        w.CommitText();
+        Check("본문 서식은 그대로", n.Body.SelectMany(p => p.Spans).All(s => !s.Bold && !s.Italic && !s.Underline && !s.Strike) && !w.BulletButton.IsEnabled);
+        w.HandleKey(Key.T, ModifierKeys.Control);
+        Check("취소선만 해제(작업)", n.Tasks[2].Spans is [{ Italic: true, Strike: false }]);
+        w.HandleKey(Key.T, ModifierKeys.Control);
+        w.SetActive(w.Editor);
+        Check("본문으로 돌아오면 단추 상태도 바뀜", w.StrikeButton.IsChecked == false && w.BulletButton.IsEnabled);
+        double tall = fields[1].ActualHeight; fields[1].Text = "아주 긴 작업 내용은 잘리지 않고 다음 줄로 넘어가면서 칸의 높이가 늘어나야 합니다"; Pump();
+        Check("긴 작업은 줄바꿈", fields[1].ActualHeight > tall * 1.5, $"{tall} {fields[1].ActualHeight}");
+        fields[1].Text = names[1]; Pump();
+        Check("한 줄이면 원래 높이", fields[1].ActualHeight == tall && tall < 32, $"{tall}");
+
+        w.Sections.BeginDrag(2); w.Sections.DragTo(2); w.Sections.EndDrag(); Pump();
+        Check("드래그로 맨 위로", Shown() == "1분석자료 확인,2보고서 작성,3발표자료 준비", Shown());
+        w.Sections.BeginDrag(0); w.Sections.DragTo(1000); w.Sections.EndDrag(); Pump();
+        Check("드래그로 맨 아래로", Order() == "보고서 작성,발표자료 준비,분석자료 확인", Order());
+        Click(w, "작업 삭제", 1); Pump();
+        Check("작업 삭제 후 번호", Shown() == "1보고서 작성,2분석자료 확인", Shown());
+
+        Click(w, "일정표 넣기"); Pump();
+        Click(w, "연도 추가"); Pump();
+        int year = DateTime.Today.Year;
+        Check("연도 추가", n.Schedule!.Select(y => y.Year).SequenceEqual(new[] { year, year + 1 }));
+        void Plan(int card, int row, int month, int day, string text)
+        {
+            Click(w, "일정 추가", card); Pump();
+            var item = n.Schedule![card].Items[^1];
+            var g = All<Grid>(w.Root).First(x => x.Tag == item);
+            ((ComboBox)g.Children[0]).SelectedIndex = month - 1;
+            ((ComboBox)g.Children[1]).SelectedIndex = day - 1;
+            ((RichField)g.Children[2]).Text = text;
+            Pump();
+        }
+        Plan(0, 0, 12, 24, "송년회"); Plan(0, 1, 3, 10, "워크숍"); Plan(0, 2, 3, 2, "개강"); Plan(1, 0, 1, 2, "신년회");
+        var party = (RichField)All<Grid>(w.Root).First(g => g.Tag == n.Schedule![0].Items[^1]).Children[2];
+        party.SelectAll(); w.SetActive(party);
+        foreach (var k in new[] { Key.B, Key.I, Key.U, Key.T }) w.HandleKey(k, ModifierKeys.Control);
+        Check("일정에 네 가지 서식 함께", n.Schedule![0].Items[^1].Spans is [{ Text: "송년회", Bold: true, Italic: true, Underline: true, Strike: true }]);
+        var expect = "개강,워크숍,송년회";
+        var ui = string.Join(",", All<Grid>(w.Root).Where(g => g.Tag is ScheduleItem i && n.Schedule![0].Items.Contains(i)).Select(g => ((RichField)g.Children[2]).Text));
+        Check("날짜순 자동 정렬", string.Join(",", n.Schedule![0].Items.Select(i => i.Text)) == expect && ui == expect, ui);
+        var first = All<Grid>(w.Root).First(g => g.Tag == n.Schedule[0].Items[0]);
+        ((ComboBox)first.Children[1]).SelectedIndex = 30;
+        ((ComboBox)first.Children[0]).SelectedIndex = 1; Pump();
+        Check("2월로 바꾸면 날짜 보정", ((ComboBox)first.Children[1]).Items.Count == DateTime.DaysInMonth(year, 2) && n.Schedule[0].Items.First(i => i.Text == "개강").Day == DateTime.DaysInMonth(year, 2));
+        Click(w, "일정 삭제", 0); Pump();
+        Check("일정 삭제", n.Schedule[0].Items.Count == 2);
+
+        var blocks = new FrameworkElement[] { w.TaskScroll, w.ScheduleScroll };
+        Check("작업과 일정이 겹치지 않음", blocks[1].TranslatePoint(new Point(), w.Root).Y >= blocks[0].TranslatePoint(new Point(), w.Root).Y + blocks[0].ActualHeight);
+        Check("메모가 자동으로 길어짐", w.ActualHeight > 364 && w.TaskScroll.ScrollableHeight < 1 && w.ScheduleScroll.ScrollableHeight < 1, $"{w.ActualHeight}");
+        Shot(w, Path.Combine(output, "sections-ocean.png"));
+        w.SetColor("Coral");
+        Shot(w, Path.Combine(output, "sections-coral.png"));
+        Core.Settings.Theme = "Dark"; Core.ApplyTheme();
+        Shot(w, Path.Combine(output, "sections-dark.png"));
+        Core.Settings.Theme = "Light"; Core.ApplyTheme();
+
+        for (int i = 0; i < 40; i++) Click(w, "작업 추가");
+        Pump(300);
+        var area = Native.WorkArea(w);
+        Check("화면보다 길면 화면 안에서 스크롤", w.ActualHeight <= area.Height + 1 && w.Top + w.ActualHeight <= area.Bottom + 1 && w.TaskScroll.ScrollableHeight > 0 && w.Toolbar.TranslatePoint(new Point(0, 0), w).Y <= w.ActualHeight, $"{w.Top} {w.ActualHeight} {area}");
+
+        Core.Flush();
+        var s = new Store(dir); s.Load();
+        var c = s.Data.Notes.First(x => x.Id == n.Id);
+        Check("작업과 일정 저장", c.Tasks!.Count == 42 && c.Schedule![1].Items[0] is { Month: 1, Day: 2, Text: "신년회" });
+        Check("작업과 일정 서식 저장", c.Tasks![0].Spans is [{ Bold: true, Underline: true }, _] && c.Schedule![0].Items[^1].Spans is [{ Strike: true, Italic: true }]);
+        w.Close(); w = Core.OpenNote(n); Pump(200);
+        Check("다시 열어도 서식 유지", All<RichField>(w.Root).First().GetSpans() is [{ Text: "보고서", Bold: true, Underline: true }, _]);
+        Check("작업과 일정 검색", n.Matches("분석자료") && n.Matches("신년회"));
+
+        // 일정표가 먼저 있으면 작업 항목은 그 아래에 놓인다.
+        Core.Settings.ConfirmDelete = false;
+        Click(w, "작업 항목 전체 삭제"); Pump();
+        Check("작업 항목 전체 삭제", n.Tasks == null && !w.TaskScroll.IsVisible && w.ScheduleScroll.IsVisible);
+        Click(w, "작업 항목 넣기"); Pump();
+        Check("나중에 넣은 항목이 아래로", n.Blocks().SequenceEqual(new[] { "Text", "Schedule", "Tasks" }) && w.TaskScroll.TranslatePoint(new Point(), w.Root).Y > w.ScheduleScroll.TranslatePoint(new Point(), w.Root).Y);
+        Core.DeleteNote(n, w);
+        Core.Settings.ConfirmDelete = true;
+    }
+
+    static void TestBlocks(string output, string dir)
+    {
+        // 예전 버전의 순서와 이미지 자리는 화면에서 같은 뜻이어야 한다.
+        Check("예전 순서 읽기", new Note().Blocks().SequenceEqual(new[] { "Text", "Tasks", "Schedule" }) && new Note { ScheduleFirst = true }.Blocks().SequenceEqual(new[] { "Text", "Schedule", "Tasks" })
+            && new Note { Order = new() { "Text", "Text", "Tasks" } }.Blocks().Distinct().Count() == 3);
+
+        var w = Core.NewNote(null);
+        var n = w.Note;
+        w.Left = 300; w.Top = 40;
+        w.TitleBox.Text = "블록 이동";
+        w.Editor.AppendText("본문입니다");
+        Click(w, "작업 항목 넣기"); Pump(); All<RichField>(w.TaskScroll).First().Text = "보고서 작성";
+        Click(w, "일정표 넣기"); Pump(); Click(w, "일정 추가"); Pump(); All<RichField>(w.ScheduleScroll).First().Text = "워크숍";
+        NoteImage Add(Color c, int zone)
+        {
+            var v = new DrawingVisual();
+            using (var dc = v.RenderOpen()) dc.DrawRectangle(new SolidColorBrush(c), null, new Rect(0, 0, 120, 40));
+            var b = new RenderTargetBitmap(120, 40, 96, 96, PixelFormats.Pbgra32); b.Render(v);
+            w.AddImage(Core.ImportImage(b)); Pump();
+            w.Pictures.MoveToZone(n.Images[^1], zone); Pump();
+            return n.Images[^1];
+        }
+        var red = Add(Colors.IndianRed, 1);   // 본문과 작업 사이
+        var blue = Add(Colors.SteelBlue, 4);  // 작업과 일정 사이
+        double Y(FrameworkElement e, double part = 0.5) => e.TranslatePoint(new Point(0, e.ActualHeight * part), w.Root).Y;
+        double ImageY(NoteImage i) => (i.Zone switch { 0 => w.Board0, 1 => w.Board1, 2 => w.Board2, _ => w.Board4 }).TranslatePoint(new Point(0, i.Y + i.Height / 2), w.Root).Y;
+        string Seen()
+        {
+            Pump(100);
+            return string.Join(" ", new (string, double)[] { ("글", Y(w.TextHost)), ("작업", Y(w.TaskScroll)), ("일정", Y(w.ScheduleScroll)), ("빨강", ImageY(red)), ("파랑", ImageY(blue)) }.OrderBy(x => x.Item2).Select(x => x.Item1));
+        }
+        void Expect(string name, string order) { var seen = Seen(); Check(name, seen == order, seen); }
+
+        Expect("처음 배치", "글 빨강 작업 파랑 일정");
+        w.Flow.DropAt("Tasks", Y(w.TextHost, 0) + 2);
+        Expect("작업 항목을 글 위로", "작업 글 빨강 파랑 일정");
+        Check("만난 이미지끼리 겹치지 않음", Math.Abs(ImageY(blue) - ImageY(red)) >= 40);
+        Shot(w, Path.Combine(output, "blocks-top.png"));
+        w.Flow.DropAt("Schedule", 0);
+        Expect("일정표를 맨 위로", "일정 작업 글 빨강 파랑");
+        w.Flow.DropAt("Tasks", w.Root.ActualHeight);
+        Expect("작업 항목을 맨 아래로", "일정 글 빨강 파랑 작업");
+        Check("같은 자리에 놓으면 그대로", !w.Flow.DropAt("Tasks", Y(w.TaskScroll)));
+        Check("메뉴로 위로 이동", w.Flow.Step("Tasks", -1)); Expect("이미지 위로 한 칸", "일정 글 작업 빨강 파랑");
+        Check("메뉴로 아래로 이동", w.Flow.Step("Schedule", 1)); Expect("글 아래로 한 칸", "글 일정 작업 빨강 파랑");
+        Check("더 내려갈 수 없으면 그대로", w.Flow.Step("Tasks", 1) && !w.Flow.Step("Tasks", 1));
+        Expect("맨 아래", "글 일정 빨강 파랑 작업");
+        w.Pictures.Drop(red, new Point(12, 0), Y(w.TextHost, 0) + 1);
+        Expect("순서를 바꾼 뒤에도 이미지 이동", "빨강 글 일정 파랑 작업");
+        Check("내용은 그대로", n.Tasks![0].Text == "보고서 작성" && n.Schedule![0].Items[0].Text == "워크숍");
+        Check("메모가 길어져 잘리지 않음", w.TaskScroll.ScrollableHeight < 1 && w.ScheduleScroll.ScrollableHeight < 1 && w.Editor.ExtentHeight <= w.Editor.ViewportHeight + 1);
+
+        // 끌기 준비가 된 제목 줄인지 실제 화면 위치로 확인한다.
+        var header = (Grid)((StackPanel)w.TaskScroll.Content).Children[0];
+        var hit = w.Root.InputHitTest(header.TranslatePoint(new Point(header.ActualWidth / 2, 16), w.Root));
+        Check("제목 줄 빈 곳도 잡힘", hit == header, $"{hit}");
+
+        Core.Flush();
+        w.Close(); w = Core.OpenNote(n); Pump(100);
+        Expect("다시 열어도 같은 순서", "빨강 글 일정 파랑 작업");
+        var s = new Store(dir); s.Load();
+        Check("순서 저장", s.Data.Notes.First(x => x.Id == n.Id).Blocks().SequenceEqual(new[] { "Text", "Schedule", "Tasks" }));
+        Core.Settings.ConfirmDelete = false;
+        Core.DeleteNote(n, w);
+        Core.Settings.ConfirmDelete = true;
+    }
+
+    /// <summary>본문 칸이 적힌 줄만큼만 차지하고, 조금만 끌어도 블록이 본문을 넘어가는지 확인한다.</summary>
+    static void TestTextArea(string output)
+    {
+        var w = Core.NewNote(null);
+        var n = w.Note;
+        w.Left = 300; w.Top = 40; w.Height = 560;
+        Click(w, "작업 항목 넣기"); Pump();
+        for (int i = 0; i < 3; i++) Click(w, "작업 추가");
+        Pump(100);
+        double Top(FrameworkElement e) => e.TranslatePoint(new Point(), w.Root).Y;
+        double line = w.TextHost.ActualHeight;
+        Check("빈 메모 칸은 한 줄", line is > 20 and < 40, $"{line}");
+        Check("작업 항목이 메모 칸 바로 아래", Math.Abs(Top(w.TaskScroll) - Top(w.TextHost) - line) < 1);
+        bool Drag(double delta) => w.Flow.DropAt("Tasks", BlockFlow.LeadingEdge(Top(w.TaskScroll), w.TaskScroll.ActualHeight, delta));
+        Check("살짝 움직이면 그대로", !Drag(-5) && !Drag(5));
+        Check("30만큼 올리면 메모 위로", Drag(-30) && n.Blocks()[0] == "Tasks"); Pump(100);
+        Shot(w, Path.Combine(output, "text-empty.png"));
+        Check("30만큼 내리면 다시 메모 아래로", Drag(30) && n.Blocks()[0] == "Text"); Pump(100);
+        w.Editor.AppendText("한 줄\r\n두 줄\r\n세 줄"); Pump(100);
+        double three = w.TextHost.ActualHeight;
+        Check("세 줄이면 세 줄 높이", three > line * 2 && three < line * 3 && w.Editor.ExtentHeight <= w.Editor.ViewportHeight + 1, $"{line} {three}");
+        w.Editor.AppendText(string.Concat(Enumerable.Repeat("\r\n긴 본문", 60))); Pump(150);
+        Check("아주 긴 본문은 안에서 스크롤", w.Editor.ExtentHeight > w.Editor.ViewportHeight + 50 && w.Toolbar.TranslatePoint(new Point(0, w.Toolbar.ActualHeight), w.Root).Y <= w.Root.ActualHeight + 1 && w.TaskScroll.ActualHeight > 100, $"{w.TextHost.ActualHeight} {w.TaskScroll.ActualHeight}");
+        w.Editor.Document.Blocks.Clear(); Pump(150);
+        Check("지우면 다시 한 줄", Math.Abs(w.TextHost.ActualHeight - line) < 2, $"{w.TextHost.ActualHeight}");
+        Check("아래 빈 곳을 누르면 본문 입력", w.Root.InputHitTest(w.Blank.TranslatePoint(new Point(40, w.Blank.ActualHeight / 2), w.Root)) == w.Blank);
+        Core.Settings.ConfirmDelete = false;
+        Core.DeleteNote(n, w);
+        Core.Settings.ConfirmDelete = true;
+    }
+
+    /// <summary>메모 크기와 내용에 상관없이 기능바가 항상 같은 자리에 온전히 보이는지 확인한다.</summary>
+    static void TestToolbar(string output)
+    {
+        var w = Core.NewNote(null);
+        var n = w.Note;
+        w.Left = 300; w.Top = 40;
+        double barHeight = 0;
+        Pump(150); // 창이 열리면서 스스로 맞추는 것이 끝난 뒤에 조작한다.
+        string Problem()
+        {
+            // 다른 창을 보다가 메모를 클릭한 상황: 숨었다가 다시 나타난다.
+            w.SetChromeVisible(false); Pump(40);
+            if (w.Toolbar.IsVisible) return "숨지 않음";
+            w.SetChromeVisible(true); Pump(40);
+            var at = w.Toolbar.TranslatePoint(new Point(), w);
+            double gap = w.ActualHeight - 12 - (at.Y + w.Toolbar.ActualHeight);
+            if (barHeight == 0) barHeight = w.Toolbar.ActualHeight;
+            if (Math.Abs(gap - 11) > 1.5) return $"아래 여백 {gap}";
+            if (w.Toolbar.ActualHeight != barHeight || barHeight > 40) return $"높이 {w.Toolbar.ActualHeight}";
+            if (at.X < 12 || at.X + w.Toolbar.ActualWidth > w.ActualWidth - 12) return $"좌우 {at.X}";
+            foreach (var b in All<System.Windows.Controls.Primitives.ButtonBase>(w.Toolbar))
+            {
+                if (b.ActualWidth < 18) return $"단추 너비 {b.ActualWidth}";
+                var hit = w.InputHitTest(b.TranslatePoint(new Point(b.ActualWidth / 2, b.ActualHeight / 2), w)) as DependencyObject;
+                while (hit != null && hit != b) hit = VisualTreeHelper.GetParent(hit);
+                if (hit == null && b.IsEnabled) return $"누를 수 없음: {b.ToolTip}";
+            }
+            return "";
+        }
+        void Sizes(string name)
+        {
+            var bad = new List<string>();
+            foreach (var (width, height) in new (double, double)[] { (344, 600), (344, 364), (344, 260), (344, 200), (270, 200), (270, 364), (600, 200) })
+            {
+                w.Width = width; w.Height = height; Pump(40);
+                if (Problem() is { Length: > 0 } p) bad.Add($"{width}x{height}: {p}");
+            }
+            Check(name, bad.Count == 0, string.Join(" / ", bad));
+        }
+        Sizes("빈 메모");
+        var v = new DrawingVisual();
+        using (var dc = v.RenderOpen()) dc.DrawRectangle(Brushes.SteelBlue, null, new Rect(0, 0, 280, 220));
+        var bmp = new RenderTargetBitmap(280, 220, 96, 96, PixelFormats.Pbgra32); bmp.Render(v);
+        w.AddImage(Core.ImportImage(bmp)); Pump(80);
+        Sizes("이미지가 있는 메모");
+        w.Width = 344; w.Height = 200; Pump(60);
+        Shot(w, Path.Combine(output, "toolbar-image.png"));
+        Check("작은 메모에서 이미지는 스크롤", w.Zone0.ScrollableHeight > 0);
+        w.Editor.AppendText(string.Concat(Enumerable.Repeat("긴 본문입니다\r\n", 40))); Pump(60);
+        Sizes("이미지와 긴 글");
+        Click(w, "작업 항목 넣기"); Pump();
+        for (int i = 0; i < 6; i++) Click(w, "작업 추가");
+        Click(w, "일정표 넣기"); Pump(); Click(w, "일정 추가"); Pump(80);
+        w.SetSource(new SourceInfo { App = "chrome", Title = "예제 페이지", Url = "https://example.com/" });
+        Sizes("모든 항목과 출처");
+        w.Width = 270; w.Height = 260; Pump(60);
+        Shot(w, Path.Combine(output, "toolbar-all.png"));
+        Core.Settings.ConfirmDelete = false;
+        Core.DeleteNote(n, w);
+        Core.Settings.ConfirmDelete = true;
+    }
+
+    /// <summary>기능바가 숨으면 메모가 접히고, 보이면 원래 크기로 돌아오는지 확인한다.</summary>
+    static void TestFold(string output, string dir)
+    {
+        var w = Core.NewNote(null);
+        var n = w.Note;
+        w.TitleBox.Text = "접기";
+        w.Editor.AppendText("첫 줄\r\n둘째 줄\r\n셋째 줄");
+        Click(w, "작업 항목 넣기"); Pump();
+        w.Left = 300; w.Top = 60; Pump(100);
+        w.SetChromeVisible(true); Pump();
+        Rect Where(FrameworkElement e) => new(e.PointToScreen(new Point()), e.RenderSize);
+        double full = w.ActualHeight, top = w.Top, bar = w.Toolbar.ActualHeight;
+        var text = Where(w.TextHost); var tasks = Where(w.TaskScroll); var body = Where(w.Body);
+        Shot(w, Path.Combine(output, "fold-open.png"));
+        w.SetChromeVisible(false); Pump();
+        Check("기능바가 숨으면 메모가 접힘", Math.Abs(full - w.ActualHeight - (bar + 8)) < 1 && w.Top == top, $"{full} {w.ActualHeight} {bar}");
+        Check("접혀도 내용은 제자리", Where(w.TextHost) == text && Where(w.TaskScroll) == tasks && Where(w.Body) == body);
+        Shot(w, Path.Combine(output, "fold-closed.png"));
+        Check("접힌 동안에도 펼친 크기로 저장", Math.Abs(n.Height - full) < 0.5, $"{n.Height} {full}");
+        w.SetChromeVisible(true); Pump();
+        Check("클릭하면 원래 크기로", w.ActualHeight == full && w.Top == top && Where(w.TextHost) == text);
+        for (int i = 0; i < 20; i++) { w.SetChromeVisible(false); w.SetChromeVisible(true); }
+        Pump();
+        Check("여러 번 반복해도 크기 그대로", w.ActualHeight == full && n.Height == full && w.Top == top, $"{w.ActualHeight}");
+
+        w.Height = 200; Pump();
+        w.SetChromeVisible(false); Pump(); double small = w.ActualHeight;
+        w.SetChromeVisible(true); Pump();
+        Check("가장 작은 메모도 접고 펼침", small < 165 && w.ActualHeight == 200, $"{small} {w.ActualHeight}");
+
+        // 화면 맨 아래에 놓인 메모
+        w.Height = 300; w.SetChromeVisible(false); Pump();
+        var area = Native.WorkArea(w);
+        w.Top = area.Bottom - w.ActualHeight + 12; Pump();
+        double low = w.Top;
+        w.SetChromeVisible(true); Pump();
+        double cardBottom = w.Top + w.ActualHeight - 12;
+        Check("화면 아래에서는 위로 올려 기능바가 보임", cardBottom <= area.Bottom + 1 && w.Top < low, $"{cardBottom} {area.Bottom}");
+        w.SetChromeVisible(false); Pump();
+        Check("다시 접으면 원래 자리", Math.Abs(w.Top - low) < 1, $"{w.Top} {low}");
+        w.SetChromeVisible(true); w.Top = 100; Pump();
+        w.SetChromeVisible(false); Pump();
+        Check("펼친 동안 옮긴 메모는 그 자리", Math.Abs(w.Top - 100) < 1, $"{w.Top}");
+
+        w.WindowState = WindowState.Minimized; Pump();
+        w.SetChromeVisible(true); w.SetChromeVisible(false); Pump();
+        w.WindowState = WindowState.Normal; Pump(150); w.SetChromeVisible(true); Pump();
+        // 복원 직후에는 창이 다시 비활성화되어 접혀 있을 수 있으므로 기능바 상태에 맞는 높이인지 본다.
+        double Full() => w.ActualHeight + (w.Toolbar.IsVisible ? 0 : bar + 8);
+        var restored = new List<double> { Full() };
+        for (int i = 0; i < 6; i++)
+        {
+            // 접힌 채로, 펼친 채로 번갈아 가며 기다리는 시간도 바꿔 본다.
+            w.SetChromeVisible(i % 2 == 0); Pump(5 + i * 15);
+            w.WindowState = WindowState.Minimized; Pump(5 + i * 15);
+            w.WindowState = WindowState.Normal; Pump(200);
+            w.SetChromeVisible(true); Pump(30);
+            restored.Add(Full());
+            if (!w.Toolbar.IsVisible) Console.WriteLine($"      (참고: {i}번째는 접힌 상태, 활성={w.IsActive})");
+        }
+        Check("최소화했다 열어도 원래 크기", restored.All(h => Math.Abs(h - 300) < 1) && Math.Abs(n.Height - 300) < 1, string.Join(" ", restored));
+
+        w.SetChromeVisible(false); Pump();
+        Core.Flush();
+        w.Close();
+        n.IsOpen = true;
+        w = Core.OpenNote(n, activate: false); Pump(200);
+        Check("다시 열어도 크기가 줄지 않음", Math.Abs(n.Height - 300) < 1 && Math.Abs(w.ActualHeight + (w.Toolbar.IsVisible ? 0 : bar + 8) - 300) < 1, $"{n.Height} {w.ActualHeight} {w.Toolbar.IsVisible}");
+        Core.Settings.ConfirmDelete = false;
+        Core.DeleteNote(n, w);
+        Core.Settings.ConfirmDelete = true;
+    }
+
+    /// <summary>연속 일정의 종료일 고르기, 다음 연도에 이어서 보이기, 저장을 확인한다.</summary>
+    static void TestRange(string output, string dir)
+    {
+        var w = Core.NewNote(null);
+        var n = w.Note;
+        w.TitleBox.Text = "연말 계획"; w.Left = 300; w.Top = 40;
+        Click(w, "일정표 넣기"); Pump();
+        n.Schedule![0].Year = 2026;
+        Click(w, "연도 추가"); Pump();
+        var (y26, y27) = (n.Schedule[0], n.Schedule[1]);
+        Grid RowOf(ScheduleItem i) => All<Grid>(w.ScheduleScroll).First(g => g.Tag == i);
+        ComboBox Box(ScheduleItem i, string name) => All<ComboBox>(RowOf(i)).First(c => System.Windows.Automation.AutomationProperties.GetName(c) == name);
+        void Choose(ScheduleItem i, string name, int value) { var c = Box(i, name); c.SelectedItem = c.Items.Cast<ComboBoxItem>().First(x => (int)x.Tag == value); Pump(30); }
+        int[] Options(ScheduleItem i, string name) => Box(i, name).Items.Cast<ComboBoxItem>().Select(x => (int)x.Tag).ToArray();
+        void Toggle(ScheduleItem i) { Click(RowOf(i), i.IsRange ? "하루 일정으로 바꾸기" : "연속 일정으로 바꾸기"); Pump(); }
+        ScheduleItem Add(int card, string text)
+        {
+            Click(w, "일정 추가", card); Pump();
+            var i = n.Schedule[card].Items[^1];
+            ((RichField)RowOf(i).Children[2]).Text = text;
+            return i;
+        }
+        string Carried() => string.Join(" | ", All<Grid>(w.ScheduleScroll).Where(g => (g.ToolTip as string)?.Contains("이어집니다") == true).Select(System.Windows.Automation.AutomationProperties.GetName));
+        string EndOf(ScheduleItem i) => $"{i.EndYear}-{i.EndMonth}-{i.EndDay}";
+
+        var party = Add(0, "송년회"); Choose(party, "월", 12); Choose(party, "일", 24);
+        var trip = Add(0, "신년 휴가"); Choose(trip, "월", 12); Choose(trip, "일", 31);
+        var shop = Add(1, "워크숍"); Choose(shop, "월", 1); Choose(shop, "일", 10);
+        Check("하루 일정은 종료일 없이 한 줄", !Box(party, "종료 일").IsVisible && RowOf(party).ActualHeight < 40, $"{RowOf(party).ActualHeight}");
+        Toggle(trip);
+        Check("12월 31일의 종료일은 다음 해부터", EndOf(trip) == "2027-1-1" && Options(trip, "종료 연도")[0] == 2027, EndOf(trip));
+        Choose(trip, "종료 일", 3);
+        Check("26년 12월 31일부터 27년 1월 3일", EndOf(trip) == "2027-1-3" && trip.Days(2026) == 4 && All<TextBlock>(RowOf(trip)).Any(t => t.Text == "4일간" && t.IsVisible));
+        Check("2027년에도 이어서 보임", Carried() == "↳ 1월 3일까지 신년 휴가", Carried());
+        Check("2027년에 저장된 것은 원래 일정뿐", y27.Items.Count == 1 && y26.Items.Count == 2);
+        Shot(w, Path.Combine(output, "range-light.png"));
+        Core.Settings.Theme = "Dark"; Core.ApplyTheme();
+        double oldWidth = w.Width; w.Width = 270;
+        Shot(w, Path.Combine(output, "range-dark-narrow.png"));
+        var endBox = Box(trip, "종료 일");
+        Check("가장 좁은 메모에서도 종료일이 안 잘림", endBox.TranslatePoint(new Point(endBox.ActualWidth, 0), RowOf(trip)).X <= RowOf(trip).ActualWidth);
+        w.Width = oldWidth; Core.Settings.Theme = "Light"; Core.ApplyTheme();
+
+        var field = (RichField)RowOf(trip).Children[2];
+        field.Text = "가족 여행"; Pump();
+        Check("원래 글을 고치면 이어진 줄도", Carried() == "↳ 1월 3일까지 가족 여행", Carried());
+        w.Sections.GoTo(trip); Pump(100);
+        Check("이어진 줄을 누르면 원래 일정으로", FocusManager.GetFocusedElement(w) == field);
+
+        Choose(trip, "월", 11);
+        Check("시작을 앞당기면 종료일 유지", trip.Day == 30 && EndOf(trip) == "2027-1-3");
+        Choose(trip, "종료 연도", 2026);
+        Check("시작보다 이른 종료일은 바로잡음", trip.End > trip.Start(2026) && trip.EndYear == 2026, EndOf(trip));
+        Check("같은 해에 끝나면 이어진 줄 없음", Carried() == "");
+        Choose(trip, "종료 월", 12); Choose(trip, "종료 일", 5);
+        Check("종료일 목록은 시작일 다음부터", Options(trip, "종료 연도")[0] == 2026 && Options(trip, "종료 월").SequenceEqual(new[] { 12 }), string.Join(",", Options(trip, "종료 월")));
+        Choose(trip, "월", 12); Choose(trip, "일", 24);
+        Check("시작을 뒤로 옮기면 기간을 유지하며 따라감", EndOf(trip) == "2027-1-4", EndOf(trip));
+        Check("같은 날 시작하면 먼저 끝나는 일정이 위", y26.Items[0] == party && y26.Items[1] == trip);
+        Choose(trip, "종료 연도", 2028);
+        Check("여러 해에 걸친 일정", Carried() == "↳ 2028년 1월 4일까지 가족 여행", Carried());
+
+        Core.Flush();
+        var s = new Store(dir); s.Load();
+        var saved = s.Data.Notes.First(x => x.Id == n.Id).Schedule![0].Items[1];
+        Check("종료일 저장", EndOf(saved) == EndOf(trip) && saved.IsRange && !s.Data.Notes.First(x => x.Id == n.Id).Schedule![0].Items[0].IsRange);
+        Check("검색과 목록에 기간 표시", n.BodyText.Contains("12월 24일 ~ 2028년 1월 4일 가족 여행") && n.BodyText.Contains("\n12월 24일 송년회") && n.Matches("2028년"), n.BodyText);
+        w.Close(); w = Core.OpenNote(n); Pump(200);
+        Check("다시 열어도 그대로", Carried() == "↳ 2028년 1월 4일까지 가족 여행" && Box(trip, "종료 연도").IsVisible);
+
+        Toggle(trip);
+        Check("하루 일정으로 되돌리기", !trip.IsRange && Carried() == "" && RowOf(trip).ActualHeight < 40);
+        Toggle(trip); Choose(trip, "종료 연도", 2027);
+        Check("다시 이어짐", Carried() == "↳ 1월 1일까지 가족 여행", Carried());
+        void ChooseYear(int value) { var c = All<ComboBox>(w.ScheduleScroll).First(c => System.Windows.Automation.AutomationProperties.GetName(c) == "연도"); c.SelectedItem = c.Items.Cast<ComboBoxItem>().First(x => (int)x.Tag == value); Pump(); }
+        ChooseYear(2025);
+        Check("연도를 바꾸면 종료일도 같이 옮겨짐", EndOf(trip) == "2026-1-1" && trip.Days(2025) == 9 && Carried() == "", EndOf(trip));
+        ChooseYear(2026);
+        Check("연도를 되돌리면 다시 이어짐", Carried() == "↳ 1월 1일까지 가족 여행", Carried());
+        Click(RowOf(trip), "일정 삭제"); Pump();
+        Check("원래 일정을 지우면 이어진 줄도 사라짐", Carried() == "" && y26.Items.Count == 1);
+        var blank = Add(0, "날짜 미정"); Toggle(blank);
+        Check("날짜를 안 고른 연속 일정", blank.IsRange && blank.End == null && y26.Items[^1] == blank);
+        Choose(blank, "월", 2); Choose(blank, "일", 28);
+        Check("시작일을 고르면 종료일이 다음 날로", EndOf(blank) == "2026-3-1", EndOf(blank));
+        Core.Settings.ConfirmDelete = false;
+        Core.DeleteNote(n, w);
+        Core.Settings.ConfirmDelete = true;
+    }
+
+    /// <summary>빈 메모의 안내 문구가 메모를 쓰는 동안에만 보이는지 확인한다.</summary>
+    static void TestHint()
+    {
+        var w = Core.NewNote(null);
+        var n = w.Note;
+        Pump(200);
+        bool Shown() { Pump(); return All<TextBlock>(w.Editor).Any(t => t.Text == "메모를 작성하세요..." && t.IsVisible); }
+        w.SetChromeVisible(true);
+        Check("메모를 클릭하면 안내 문구가 보임", Shown());
+        double height = w.TextHost.ActualHeight;
+        w.SetChromeVisible(false);
+        Check("다른 화면을 클릭하면 안내 문구가 숨음", !Shown() && w.TextHost.ActualHeight == height);
+        w.SetChromeVisible(true);
+        Check("다시 클릭하면 보임", Shown());
+        w.Editor.AppendText("글");
+        Check("글이 있으면 안 보임", !Shown());
+        w.SetChromeVisible(false); w.Editor.Document.Blocks.Clear();
+        Check("숨은 동안 비워도 안 보임", !Shown());
+        w.SetChromeVisible(true);
+        Check("비운 뒤 클릭하면 보임", Shown());
+        n.IsOpen = true; w.Close();
+        w = Core.OpenNote(n, activate: false); Pump(200);
+        Check("클릭하지 않고 열린 메모에는 안 보임", w.Toolbar.IsVisible || !Shown());
+        Core.Settings.ConfirmDelete = false;
+        Core.DeleteNote(n, w);
+        Core.Settings.ConfirmDelete = true;
+    }
+
+    /// <summary>이름이 바뀌기 전 앱의 메모, 설정, 자동 실행을 이어받는지 확인한다.</summary>
+    static void TestRename(string output)
+    {
+        var root = Path.Combine(output, "rename");
+        if (Directory.Exists(root)) Directory.Delete(root, true);
+        var (oldDir, newDir) = (Path.Combine(root, "FloatingNotes"), Path.Combine(root, "StickyMemo"));
+        var old = new Store(oldDir);
+        old.Data.Settings.StartupApplied = true; old.Data.Settings.Theme = "Dark";
+        var image = new NoteImage { File = "a.png", Width = 120 };
+        File.WriteAllBytes(old.ImagePath(image), new byte[] { 1, 2, 3 });
+        old.Data.Notes.Add(new Note { Title = "예전 메모", Left = 123, Width = 400, Color = "Mint", IsOpen = true, Images = { image }, Tasks = new() { new() { Text = "할 일" } }, Schedule = new() { new() { Year = 2026, Items = { new() { Month = 12, Day = 31, EndYear = 2027, EndMonth = 1, EndDay = 3, Text = "휴가" } } } } });
+        old.Save(); old.Save();
+        var before = File.ReadAllText(Path.Combine(oldDir, "notes.json"));
+        var now = new Store(newDir);
+        Check("예전 폴더의 메모 가져오기", now.CopyFrom(oldDir) && now.Load() == null && now.Data.Notes.Count == 1);
+        Check("내용, 위치, 설정이 그대로", File.ReadAllText(Path.Combine(newDir, "notes.json")) == before && now.Data.Notes[0] is { Title: "예전 메모", Left: 123, Width: 400, Color: "Mint", IsOpen: true } && now.Data.Settings is { StartupApplied: true, Theme: "Dark" });
+        Check("이미지와 백업도 가져옴", File.ReadAllBytes(now.ImagePath(image)).Length == 3 && File.Exists(Path.Combine(newDir, "notes.bak.json")));
+        Check("예전 폴더는 그대로 남음", File.ReadAllText(Path.Combine(oldDir, "notes.json")) == before && File.Exists(old.ImagePath(image)));
+        now.Data.Notes[0].Title = "고친 메모"; now.Save();
+        var again = new Store(newDir);
+        Check("두 번째부터는 가져오지 않음", !again.CopyFrom(oldDir) && again.Load() == null && again.Data.Notes[0].Title == "고친 메모");
+        Check("예전 폴더가 없으면 그냥 시작", !new Store(Path.Combine(root, "empty")).CopyFrom(Path.Combine(root, "none")));
+
+        var real = Core.RunKey;
+        Core.RunKey = @"Software\StickyMemo.Tests";
+        try
+        {
+            Core.MoveOldStartup();
+            Check("자동 실행이 꺼져 있었으면 꺼진 채로", !Core.RunAtStartup);
+            using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(Core.RunKey)) k.SetValue("FloatingNotes", "\"C:\\old\\FloatingNotes.exe\" --startup");
+            Core.MoveOldStartup();
+            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(Core.RunKey))
+                Check("켜져 있었으면 새 이름으로 하나만", k!.GetValueNames().SequenceEqual(new[] { "StickyMemo" }) && (string?)k.GetValue("StickyMemo") == $"\"{Environment.ProcessPath}\" --startup");
+        }
+        finally
+        {
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(Core.RunKey, false);
+            Core.RunKey = real;
+        }
+        Check("창 이름", new ListWindow().Title == "StickyMemo 목록");
+    }
+
+    /// <summary>자동 실행이 처음 한 번만 켜지는지 확인한다. 실제 자동 실행 목록 대신 시험용 레지스트리 키를 쓴다.</summary>
+    static void TestStartup(string dir)
+    {
+        var real = Core.RunKey;
+        Core.RunKey = @"Software\StickyMemo.Tests";
+        try
+        {
+            Check("처음에는 꺼져 있음", !Core.RunAtStartup && !Core.Settings.StartupApplied);
+            Core.EnableStartupOnce();
+            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(Core.RunKey))
+                Check("첫 실행에 자동으로 켜짐", Core.RunAtStartup && (string?)k?.GetValue("StickyMemo") == $"\"{Environment.ProcessPath}\" --startup");
+            using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(Core.RunKey)) k.SetValue("StickyMemo", "\"C:\\old\\StickyMemo.exe\" --startup");
+            Core.RefreshStartupPath();
+            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(Core.RunKey))
+                Check("폴더를 옮기면 새 위치로 고침", (string?)k?.GetValue("StickyMemo") == $"\"{Environment.ProcessPath}\" --startup");
+            Core.ShowList(); Pump(100);
+            Click(Core.List!, "설정"); Pump();
+            Check("설정 화면에 체크됨", Core.List!.StartupBox.IsChecked == true);
+            Core.List.StartupBox.IsChecked = false;
+            Core.List.StartupBox.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Check("설정에서 끄기", !Core.RunAtStartup);
+            Core.EnableStartupOnce(); Core.RefreshStartupPath();
+            Check("끈 뒤에는 다시 켜지지 않음", !Core.RunAtStartup);
+            Core.Flush();
+            var s = new Store(dir); s.Load();
+            Check("선택 기억", s.Data.Settings.StartupApplied);
+        }
+        finally
+        {
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(Core.RunKey, false);
+            Core.RunKey = real;
+        }
+    }
+
+    /// <summary>예시 메모로 사용 가이드에 넣을 화면을 만든다. 실제 메모나 바탕 화면은 찍지 않는다.</summary>
+    static void GuideShots(string output)
+    {
+        void Snap(FrameworkElement e, string name)
+        {
+            Pump(150);
+            var b = new RenderTargetBitmap((int)(e.ActualWidth * 2.5), (int)(e.ActualHeight * 2.5), 240, 240, PixelFormats.Pbgra32);
+            var v = new DrawingVisual();
+            using (var dc = v.RenderOpen()) dc.DrawRectangle(new VisualBrush(e) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top, ViewboxUnits = BrushMappingMode.Absolute, Viewbox = new Rect(0, 0, e.ActualWidth, e.ActualHeight) }, null, new Rect(0, 0, e.ActualWidth, e.ActualHeight));
+            b.Render(v);
+            var enc = new PngBitmapEncoder(); enc.Frames.Add(BitmapFrame.Create(b));
+            using var s = File.Create(Path.Combine(output, name + ".png")); enc.Save(s);
+        }
+        void Window(Window w, string name) => Snap((FrameworkElement)w.Content, name);
+        NoteWindow New(string title, string text, string color = "Ocean", double height = 364)
+        {
+            var w = Core.NewNote(null);
+            w.Left = 320; w.Top = 30; w.Height = height;
+            w.SetColor(color); w.TitleBox.Text = title; w.Editor.AppendText(text);
+            Pump(200); w.SetChromeVisible(true); Pump();
+            return w;
+        }
+        void Mark(NoteWindow w, string text, Key key, ModifierKeys mods = ModifierKeys.Control) { Select(w, text); w.HandleKey(key, mods); }
+        void NoSelection(NoteWindow w) { w.Editor.Selection.Select(w.Editor.Document.ContentEnd, w.Editor.Document.ContentEnd); w.SetActive(w.Editor); Pump(); }
+        void Tasks(NoteWindow w, params string[] names)
+        {
+            Click(w, "작업 항목 넣기"); Pump();
+            foreach (var _ in names.Skip(1)) Click(w, "작업 추가");
+            Pump();
+            var fields = All<RichField>(w.TaskScroll).ToList();
+            for (int i = 0; i < names.Length; i++) fields[i].Text = names[i];
+        }
+        void Plans(NoteWindow w)
+        {
+            w.Note.Schedule = new()
+            {
+                new() { Year = 2026, Items = { new() { Month = 12, Day = 24, Text = "송년회" }, new() { Month = 12, Day = 31, EndYear = 2027, EndMonth = 1, EndDay = 3, Text = "신년 휴가" } } },
+                new() { Year = 2027, Items = { new() { Month = 1, Day = 10, Text = "워크숍" } } },
+            };
+        }
+        NoteWindow Reopen(NoteWindow w, double height)
+        {
+            var n = w.Note; Core.Flush(); w.Close(); n.Height = height;
+            w = Core.OpenNote(n); w.Left = 320; w.Top = 30; Pump(250); w.SetChromeVisible(true); Pump();
+            return w;
+        }
+        Core.List!.Left = 0;
+
+        // 한눈에 보기
+        var w = New("이번 주 할 일", "금요일까지 마무리하기\r\n참고: https://example.com", height: 420);
+        Mark(w, "금요일", Key.B); Mark(w, "마무리", Key.U); NoSelection(w);
+        Tasks(w, "보고서 작성", "발표 자료 준비", "회의실 예약");
+        w.Note.Schedule = new() { new() { Year = 2026, Items = { new() { Month = 12, Day = 24, Text = "송년회" } } } };
+        w = Reopen(w, 470);
+        Window(w, "overview");
+        void Points(IEnumerable<FrameworkElement> items, string name) => File.WriteAllLines(Path.Combine(output, name + ".txt"),
+            items.Select(b => { var p = b.TranslatePoint(new Point(b.ActualWidth / 2, b.ActualHeight / 2), (UIElement)w.Content); return FormattableString.Invariant($"{p.X:0.0} {p.Y:0.0} {b.ToolTip}"); }).Append(FormattableString.Invariant($"{w.ActualWidth} {w.ActualHeight} size")));
+        Points(All<System.Windows.Controls.Primitives.ButtonBase>(w.Bar).Concat(All<System.Windows.Controls.Primitives.ButtonBase>(w.Toolbar)), "overview");
+        w.SetChromeVisible(false); Window(w, "folded"); w.SetChromeVisible(true);
+        // 색 고르기 메뉴
+        w.Menu.IsOpen = true; Pump(400); Snap((FrameworkElement)w.Menu.Child, "menu"); w.Menu.IsOpen = false;
+
+        // 글 서식
+        var f = New("장보기", "굵게, 기울임, 밑줄, 취소선\r\n우유\r\n계란 한 판\r\n식빵\r\n마트 010-1234-5678", height: 270);
+        Mark(f, "굵게", Key.B); Mark(f, "기울임", Key.I); Mark(f, "밑줄", Key.U); Mark(f, "취소선", Key.T);
+        f.Editor.Selection.Select(Find(f, "우유").Start, Find(f, "식빵").End); f.HandleKey(Key.L, ModifierKeys.Control | ModifierKeys.Shift);
+        NoSelection(f); Window(f, "format");
+
+        // 작업 항목
+        var t = New("작업 항목", "", height: 300);
+        Tasks(t, "자료 조사", "초안 작성", "검토 요청", "최종 제출");
+        t.Note.Tasks![0].SetSpans(new() { new() { Text = "자료 조사", Strike = true } });
+        t.Note.Tasks[1].SetSpans(new() { new() { Text = "초안", Bold = true }, new() { Text = " 작성" } });
+        t = Reopen(t, 356); Window(t, "tasks");
+
+        // 일정표와 연속 일정
+        var c = New("연말 계획", "", height: 300);
+        Plans(c); c = Reopen(c, 505); Window(c, "schedule");
+
+        // 이미지
+        var photo = new DrawingVisual();
+        using (var dc = photo.RenderOpen())
+        {
+            dc.DrawRectangle(new LinearGradientBrush(Color.FromRgb(0x8F, 0xC9, 0xF2), Color.FromRgb(0xFD, 0xE7, 0xC8), 90), null, new Rect(0, 0, 640, 400));
+            dc.DrawEllipse(new SolidColorBrush(Color.FromRgb(0xFF, 0xD1, 0x66)), null, new Point(470, 130), 48, 48);
+            dc.DrawGeometry(new SolidColorBrush(Color.FromRgb(0x6F, 0xA5, 0x8C)), null, Geometry.Parse("M0,300 L170,140 L330,300 L450,200 L640,330 L640,400 L0,400 Z"));
+            dc.DrawGeometry(new SolidColorBrush(Color.FromRgb(0x3E, 0x7C, 0x63)), null, Geometry.Parse("M0,350 C160,290 300,390 420,340 S580,320 640,350 L640,400 L0,400 Z"));
+        }
+        var bmp = new RenderTargetBitmap(640, 400, 96, 96, PixelFormats.Pbgra32); bmp.Render(photo);
+        var g = New("여행 메모", "산 위에서 본 노을", height: 380);
+        g.AddImage(Core.ImportImage(bmp)); Pump(100);
+        g.Pictures.SetWidth(g.Note.Images[0], 240); Pump(100);
+        g.Activate(); ((Grid)g.Board0.Children[0]).Focus(); Pump(100); g.SetChromeVisible(true);
+        Window(g, "image");
+
+        // 그리기
+        var d = new DrawWindow { WindowStartupLocation = WindowStartupLocation.Manual, Left = 100, Top = 40, Height = 460 };
+        d.Show();
+        void Line(string hex, Func<double, Point> at, double from, double to) => d.Ink.Strokes.Add(new Stroke(new StylusPointCollection(Enumerable.Range(0, 61).Select(i => at(from + (to - from) * i / 60)))) { DrawingAttributes = { Color = (Color)ColorConverter.ConvertFromString(hex), Width = 5, Height = 5, FitToCurve = true } });
+        Line("#F2B705", a => new(480 + 42 * Math.Cos(a), 90 + 42 * Math.Sin(a)), 0, 2 * Math.PI);
+        for (int i = 0; i < 8; i++) { double q = i * Math.PI / 4; Line("#F77F00", r => new(480 + r * Math.Cos(q), 90 + r * Math.Sin(q)), 54, 74); }
+        Line("#2BA84A", x => new(x, 260 + 14 * Math.Sin(x / 45)), 40, 600);
+        Line("#E5383B", x => new(130 + x, 150 - (x < 70 ? x : 140 - x) * 0.9), 0, 140);
+        Line("#FFFFFF", s => s < 1 ? new(145, 150 + s * 95) : s < 2 ? new(145 + (s - 1) * 110, 245) : new(255, 245 - (s - 2) * 95), 0, 3);
+        Line("#1FA2D6", s => s < 1 ? new(185 + s * 34, 180) : s < 2 ? new(219, 180 + (s - 1) * 32) : s < 3 ? new(219 - (s - 2) * 34, 212) : new(185, 212 - (s - 3) * 32), 0, 4);
+        d.SetPaper(Colors.Black); d.SetPen((Color)ColorConverter.ConvertFromString("#F2B705"));
+        Window(d, "draw"); d.Close();
+
+        // 6가지 색과 어두운 테마
+        var small = new List<NoteWindow>();
+        foreach (var (key, name) in new[] { ("Ocean", "오션"), ("Lavender", "라벤더"), ("Mint", "민트"), ("Coral", "코랄"), ("Rose", "로즈"), ("Mono", "모노") })
+        {
+            var x = New(name, "", key, 200); x.Width = 290; Tasks(x, "작업 항목 예시"); x.Height = 200; Pump(); Window(x, "color-" + key); small.Add(x);
+        }
+        Core.Settings.Theme = "Dark"; Core.ApplyTheme(); Window(c, "dark"); Core.Settings.Theme = "Light"; Core.ApplyTheme();
+        Core.Settings.ConfirmDelete = false; foreach (var x in small) Core.DeleteNote(x.Note, x); Core.Settings.ConfirmDelete = true;
+
+        // 목록과 설정
+        t.SetColor("Mint"); c.SetColor("Lavender"); g.SetColor("Coral"); f.SetColor("Rose");
+        Core.List.Height = 560; Pump(300);
+        Core.List.Items.SelectedIndex = -1;
+        Window(Core.List, "list");
+        Core.List.Height = 624; Core.List.ShowSettings(true); Pump(); Core.List.StartupBox.IsChecked = true; Core.List.SourceBox.IsChecked = true;
+        Window(Core.List, "settings");
+    }
+
+    static void TestDrawing(string output)
+    {
+        var d = new DrawWindow { WindowStartupLocation = WindowStartupLocation.Manual, Left = 100, Top = 60 };
+        d.Show(); Pump();
+        void Pick(Panel panel, int i) { ((Button)panel.Children[i]).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); }
+        Check("펜 색 10가지", d.PenPanel.Children.Count == 10 && DrawWindow.Pens.Select(p => p.Hex).Distinct().Count() == 10);
+        bool all = true;
+        for (int i = 0; i < 10; i++)
+        {
+            Pick(d.PenPanel, i);
+            var color = (Color)((Button)d.PenPanel.Children[i]).Tag;
+            all &= d.Ink.DefaultDrawingAttributes.Color == color;
+            d.Ink.Strokes.Add(new Stroke(new StylusPointCollection(new[] { new Point(40, 30 + i * 36), new Point(560, 50 + i * 36) })) { DrawingAttributes = { Color = color, Width = 5, Height = 5 } });
+        }
+        Check("고른 색으로 그려짐", all);
+        Shot(d, Path.Combine(output, "draw-white.png"));
+        Pick(d.PenPanel, 0);
+        Pick(d.PaperPanel, 1); Pump();
+        Check("검은 배경", ((SolidColorBrush)d.Ink.Background).Color == Colors.Black);
+        Check("검은 배경에서는 검은 펜이 흰 펜으로", d.Ink.DefaultDrawingAttributes.Color == Colors.White && d.Ink.Strokes.All(s => s.DrawingAttributes.Color != Colors.Black));
+        Shot(d, Path.Combine(output, "draw-black.png"));
+        var pixel = new byte[4];
+        var saved = Core.LoadBitmap(Core.Store.ImagePath(Core.ImportImage(DrawWindow.Render(d.Ink.Strokes, Colors.Black)!)));
+        bool black = true;
+        foreach (var (x, y) in new[] { (0, 0), (saved.PixelWidth - 1, saved.PixelHeight - 1) })
+        {
+            new FormatConvertedBitmap(saved, PixelFormats.Bgra32, null, 0).CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
+            black &= pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0;
+        }
+        Check("메모에 넣어도 검은 배경 유지", black);
+        Pick(d.PaperPanel, 0);
+        Check("흰 배경으로 되돌리기", d.Ink.DefaultDrawingAttributes.Color == Colors.Black && d.Ink.Strokes.All(s => s.DrawingAttributes.Color != Colors.White));
+        d.Close();
+    }
+
+    static void TestImages(string output, string dir)
+    {
+        var w = Core.NewNote(null);
+        var n = w.Note;
+        var p = w.Pictures;
+        w.Left = 300; w.Top = 60;
+        w.TitleBox.Text = "이미지 배치";
+        w.Editor.AppendText("본문은 이미지에 가려지지 않습니다.");
+        NoteImage Add(Color c, int width, int height)
+        {
+            var v = new DrawingVisual();
+            using (var dc = v.RenderOpen()) dc.DrawRectangle(new SolidColorBrush(c), null, new Rect(0, 0, width, height));
+            var b = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32); b.Render(v);
+            w.AddImage(Core.ImportImage(b)); Pump();
+            return n.Images[^1];
+        }
+        bool Overlap(NoteImage x, NoteImage y) { var r = Rect.Intersect(p.Shown(x), p.Shown(y)); return !r.IsEmpty && r.Width > 1 && r.Height > 1; }
+        double TextTop() => w.Editor.TranslatePoint(new Point(), w.Root).Y;
+        double TextBottom() => w.Editor.TranslatePoint(new Point(0, w.Editor.ActualHeight), w.Root).Y;
+        double Mid(NoteImage i) => (i.Zone switch { 0 => w.Board0, 1 => w.Board1, 2 => w.Board2, 4 => w.Board4, _ => w.FreeBoard }).TranslatePoint(new Point(0, p.Shown(i).Y + p.Shown(i).Height / 2), w.Root).Y;
+
+        var a = Add(Colors.SteelBlue, 200, 100);
+        Check("이미지 처음 크기", p.Shown(a).Width == 200 && p.Shown(a).Height == 100, p.Shown(a).ToString());
+        p.Resize(a, p.Shown(a), 1, 1, new Vector(-80, -10));
+        Check("오른쪽 아래 모서리로 줄이기", p.Shown(a) == new Rect(0, 0, 120, 60), p.Shown(a).ToString());
+        p.Resize(a, p.Shown(a), 1, 1, new Vector(5000, 0));
+        Check("메모보다 커지지 않음", p.Shown(a).Right <= w.Root.ActualWidth - 23, p.Shown(a).ToString());
+        p.Resize(a, p.Shown(a), 1, 1, new Vector(-5000, 0));
+        Check("너무 작아지지 않음", p.Shown(a).Width == 40);
+        p.Resize(a, p.Shown(a), 1, 1, new Vector(80, 0));
+        var top = w.Board0.TranslatePoint(new Point(), w.Root).Y;
+        p.Drop(a, new Point(12 + 100, top), top + 30); Pump();
+        Check("좌우 이동", a.X == 100 && a.Zone == 0, $"{a.X} {a.Zone}");
+        var before = p.Shown(a);
+        p.Resize(a, before, -1, 1, new Vector(-40, 0));
+        Check("왼쪽 모서리는 오른쪽 끝을 고정", p.Shown(a).Right == before.Right && p.Shown(a).Width == 160, p.Shown(a).ToString());
+
+        // 상하좌우: 한 방향으로만 바뀌고 반대쪽 변은 그대로다.
+        before = p.Shown(a);
+        p.Resize(a, before, 1, 0, new Vector(-30, 50));
+        Check("오른쪽 변", p.Shown(a) == new Rect(before.X, before.Y, before.Width - 30, before.Height), p.Shown(a).ToString());
+        p.Resize(a, before, -1, 0, new Vector(30, 50));
+        Check("왼쪽 변", p.Shown(a) == new Rect(before.X + 30, before.Y, before.Width - 30, before.Height), p.Shown(a).ToString());
+        p.Resize(a, before, 0, 1, new Vector(50, 25));
+        Check("아래쪽 변", p.Shown(a) == new Rect(before.X, before.Y, before.Width, before.Height + 25), p.Shown(a).ToString());
+        p.Resize(a, before, 0, -1, new Vector(50, 25));
+        Check("위쪽 변", p.Shown(a).Size == new Size(before.Width, before.Height - 25), p.Shown(a).ToString());
+        p.Resize(a, before, 0, 1, new Vector(0, 40));
+        var wide = p.Shown(a);
+        p.Resize(a, wide, 1, 1, new Vector(-32, 0));
+        Check("꼭짓점은 바뀐 비율을 유지", Math.Abs(p.Shown(a).Height / p.Shown(a).Width - wide.Height / wide.Width) < 0.001);
+        p.SetWidth(a, 160, 0.5);
+        Check("원본 비율로 되돌리기", p.Shown(a).Size == new Size(160, 80), p.Shown(a).ToString());
+        p.Resize(a, p.Shown(a), 0, 1, new Vector(0, 20));
+
+        // 손잡이 중심과 테두리 선이 이미지 가장자리에 있는지 실제 좌표로 확인한다.
+        Pump();
+        var holder = (Grid)w.Board0.Children[0];
+        var knobs = holder.Children.OfType<Border>().Where(k => k.Tag is ValueTuple<int, int>).ToList();
+        bool centered = knobs.Count == 8 && knobs.All(k =>
+        {
+            var (kh, kv) = ((int, int))k.Tag;
+            var at = k.TranslatePoint(new Point(k.ActualWidth / 2, k.ActualHeight / 2), holder);
+            return Math.Abs(at.X - holder.ActualWidth * (kh + 1) / 2) <= 0.5 && Math.Abs(at.Y - holder.ActualHeight * (kv + 1) / 2) <= 0.5;
+        });
+        Check("손잡이 8개가 가장자리 위에 있음", centered);
+        var corner = holder.TranslatePoint(new Point(-4, -4), w.Root);
+        holder.Focus(); Pump();
+        Check("이미지 바깥쪽 절반도 잡힘", w.Root.InputHitTest(corner) is Border { Tag: ValueTuple<int, int> }, $"{w.Root.InputHitTest(corner)}");
+
+        var b2 = Add(Colors.Coral, 180, 90);
+        Check("새 이미지는 겹치지 않음", !Overlap(a, b2));
+        p.Drop(b2, new Point(12 + 60, top), top + 20); Pump();
+        Check("겹치게 놓으면 밀어냄", !Overlap(a, b2) && b2.Y == 0, $"{p.Shown(a)} {p.Shown(b2)}");
+        p.Drop(b2, new Point(12, TextBottom() - 30), TextBottom() - 5); Pump();
+        Check("글 아래로 이동", b2.Zone == 1 && Mid(b2) > TextBottom() && Mid(a) < TextTop(), $"{b2.Zone}");
+        Shot(w, Path.Combine(output, "images.png"));
+
+        Click(w, "작업 항목 넣기"); Pump();
+        double sections = w.TaskScroll.TranslatePoint(new Point(0, w.TaskScroll.ActualHeight - 3), w.Root).Y;
+        p.Drop(b2, new Point(12, sections), sections); Pump();
+        Check("작업 항목 아래로 이동", Mid(b2) > w.TaskScroll.TranslatePoint(new Point(0, w.TaskScroll.ActualHeight), w.Root).Y);
+
+        p.MoveToZone(a, ImageLayer.Free); Pump();
+        p.Drop(a, new Point(12 + 120, TextTop() + 10), TextTop() + 40); Pump();
+        Check("자유 배치", a.Zone == 3 && Math.Abs(p.Shown(a).X - 120) < 1 && Mid(a) > TextTop() && Mid(a) < TextBottom() + 80);
+        Shot(w, Path.Combine(output, "images-free.png"));
+
+        var big = Add(Colors.SeaGreen, 280, 200);
+        double h = w.ActualHeight;
+        p.Resize(big, p.Shown(big), 1, 1, new Vector(200, 0));
+        p.Drop(big, new Point(12, top), top); Pump(200);
+        Check("이미지가 잘리지 않게 메모가 길어짐", w.Zone0.ScrollableHeight < 1 && w.Zone4.ScrollableHeight < 1 && w.Zone2.ScrollableHeight < 1 && w.ActualHeight >= h, $"{w.Zone0.ScrollableHeight} {w.Zone2.ScrollableHeight}");
+        w.Height = 330; Pump(100);
+        Check("메모를 줄여도 도구 막대가 보임", w.Toolbar.TranslatePoint(new Point(0, w.Toolbar.ActualHeight), w.Root).Y <= w.Root.ActualHeight + 1 && w.Zone0.ScrollableHeight > 0);
+        double saved = big.Width;
+        w.Width = 280; Pump(100);
+        Check("좁혀도 저장된 크기는 유지", p.Shown(big).Right <= w.Root.ActualWidth - 23 && big.Width == saved);
+
+        Core.Flush();
+        var s = new Store(dir); s.Load();
+        var c = s.Data.Notes.First(x => x.Id == n.Id).Images;
+        Check("이미지 위치와 크기 저장", c.Count == 3 && c.Zip(n.Images).All(x => (x.First.Zone, x.First.X, x.First.Y, x.First.Width, x.First.Height) == (x.Second.Zone, x.Second.X, x.Second.Y, x.Second.Width, x.Second.Height)));
+        w.Close(); w = Core.OpenNote(n); p = w.Pictures; Pump(100);
+        Check("다시 열어도 같은 자리", a.Zone == 3 && w.FreeBoard.Children.Count == 1 && w.Board0.Children.Count == 1 && w.Board2.Children.Count + w.Board4.Children.Count == 1);
+        Core.Settings.ConfirmDelete = false;
+        Core.DeleteNote(n, w);
+        Core.Settings.ConfirmDelete = true;
+    }
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        var output = Directory.CreateDirectory(args[0]).FullName;
+        var dir = Path.Combine(output, "data");
+        if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        App.AutoStart = false;
+        var app = new App();
+        app.InitializeComponent();
+        app.DispatcherUnhandledException += (_, e) => { Check("처리되지 않은 예외", false, e.Exception.ToString()); e.Handled = true; };
+
+        Core.Alert = t => Check("예상하지 못한 알림", false, t);
+        // 창이 멈춰도 테스트가 끝나도록 한다.
+        new Thread(() => { Thread.Sleep(60000); Console.WriteLine("FAIL  시간 초과"); Environment.Exit(99); }) { IsBackground = true }.Start();
+        Core.Init(dir);
+        Core.Settings.Theme = "Light";
+        Core.Settings.CaptureSource = false;
+        Core.ApplyTheme();
+        Core.ShowList();
+
+        // 두 번째 인수로 고친 기능만 골라 테스트한다. 없으면 전체를 돌린다.
+        if (args.Length > 1)
+        {
+            foreach (var group in args[1..])
+                switch (group)
+                {
+                    case "sections": TestSections(output, dir); break; // 작업 항목, 일정표, 글 서식
+                    case "images": TestImages(output, dir); break;     // 이미지 이동, 크기
+                    case "drawing": TestDrawing(output); break;        // 그리기
+                    case "blocks": TestBlocks(output, dir); TestTextArea(output); break;     // 작업 항목, 일정표 통째로 이동
+                    case "toolbar": TestToolbar(output); break;        // 하단 기능바
+                    case "range": TestRange(output, dir); break;       // 연속 일정
+                    case "hint": TestHint(); break;                    // 빈 메모의 안내 문구
+                    case "startup": TestStartup(dir); break;           // Windows 시작 시 자동 실행
+                    case "guide": GuideShots(output); break;           // 사용 가이드에 넣을 화면 만들기(테스트 아님)
+                    case "rename": TestRename(output); break;          // 예전 이름에서 메모와 자동 실행 이어받기
+                    case "fold": TestFold(output, dir); break;         // 기능바에 맞춰 접고 펼치기
+                    default: Check("테스트 이름: " + group, false, "sections, images, drawing, blocks, toolbar, fold, range, hint, startup, rename 중 하나"); break;
+                }
+            SourceTracker.Stop();
+            Console.WriteLine(_failed == 0 ? "모두 통과" : $"{_failed}개 실패");
+            return _failed;
+        }
+
+        // 작성과 서식
+        var w = Core.NewNote(null);
+        var note = w.Note;
+        w.Editor.AppendText("장보기 목록\r\n굵게 기울임 밑줄 취소선\r\n우유\r\n계란\r\n자세히: https://example.com/a?b=1. 메일 a@b.co.kr");
+        Select(w, "굵게"); w.HandleKey(Key.B, ModifierKeys.Control);
+        Select(w, "기울임"); w.HandleKey(Key.I, ModifierKeys.Control);
+        Select(w, "밑줄"); w.HandleKey(Key.U, ModifierKeys.Control);
+        Select(w, "취소선"); w.HandleKey(Key.T, ModifierKeys.Control);
+        var a = Find(w, "우유"); var b = Find(w, "계란");
+        w.Editor.Selection.Select(a.Start, b.End); w.HandleKey(Key.L, ModifierKeys.Control | ModifierKeys.Shift);
+        Core.Flush();
+        Check("굵게", SpanOf(note, "굵게") is { Bold: true, Italic: false });
+        Check("기울임", SpanOf(note, "기울임") is { Italic: true, Bold: false });
+        Check("밑줄", SpanOf(note, "밑줄") is { Underline: true, Strike: false });
+        Check("취소선", SpanOf(note, "취소선") is { Strike: true, Underline: false });
+        Check("글머리 기호", note.Body.Count(p => p.Level == 1) == 2 && note.Body.Count == 5, note.PlainText);
+        Select(w, "밑줄"); w.HandleKey(Key.T, ModifierKeys.Control); w.CommitText();
+        Check("밑줄+취소선 함께", SpanOf(note, "밑줄") is { Strike: true, Underline: true });
+        Select(w, "밑줄"); w.HandleKey(Key.T, ModifierKeys.Control); w.CommitText();
+        Check("취소선만 해제", SpanOf(note, "밑줄") is { Strike: false, Underline: true });
+        w.Editor.Undo(); w.CommitText();
+        Check("실행 취소", SpanOf(note, "밑줄") is { Strike: true });
+        w.Editor.Redo(); w.CommitText();
+        w.Editor.CaretPosition = w.Editor.Document.ContentEnd;
+        w.HandleKey(Key.T, ModifierKeys.Control);
+        Check("선택 없이 서식 켜기", w.StrikeButton.IsChecked == true);
+        w.HandleKey(Key.T, ModifierKeys.Control);
+        Check("선택 없이 서식 끄기", w.StrikeButton.IsChecked == false);
+
+        // 링크
+        Pump();
+        Check("링크 인식", w.Links.Links.Select(l => l.Target).SequenceEqual(new[] { "https://example.com/a?b=1", "mailto:a@b.co.kr" }), string.Join(" ", w.Links.Links.Select(l => l.Target)));
+        Check("전화번호 인식", LinkAdorner.FindLinks("전화 010-1234-5678").Single().Target == "tel:010-1234-5678");
+        var linkRect = w.Links.Links[0].Chars[3].GetCharacterRect(LogicalDirection.Forward);
+        Check("링크 위치 판정", w.Links.HitTest(new Point(linkRect.X + 1, linkRect.Y + 4)) != null);
+
+        // 이미지와 그리기
+        var stroke = new Stroke(new StylusPointCollection(new[] { new Point(0, 0), new Point(120, 60), new Point(240, 10) })) { DrawingAttributes = { Color = Colors.Crimson, Width = 4, Height = 4 } };
+        var drawing = DrawWindow.Render(new StrokeCollection { stroke }, Colors.White)!;
+        w.AddImage(Core.ImportImage(drawing));
+        var file = Core.Store.ImagePath(note.Images[0]);
+        w.AddImageFiles(new[] { file });
+        note.Images[0].Description = "빨간 그림";
+        Check("이미지 추가", note.Images.Count == 2 && note.Images.All(i => File.Exists(Core.Store.ImagePath(i))));
+        var second = Core.Store.ImagePath(note.Images[1]);
+        Shot(w, Path.Combine(output, "note.png"));
+        w.RemoveImage(note.Images[1]);
+        Check("이미지 삭제", note.Images.Count == 1 && !File.Exists(second));
+
+        // 색상
+        foreach (var c in StickyMemo.Theme.Colors) w.SetColor(c.Key);
+        Check("색상 변경", note.Color == "Mono");
+        Shot(w, Path.Combine(output, "note-mono.png"));
+        w.SetColor("Mint");
+
+        // 두 번째 메모, 검색
+        var w2 = Core.NewNote(w);
+        w2.Editor.AppendText("회의 준비 자료");
+        w2.SetColor("Ocean");
+        w2.SetSource(new SourceInfo { App = "chrome", Title = "예제 페이지", Url = "https://example.com/" });
+        Core.Flush(); Pump();
+        Check("목록 표시", Core.List!.Items.Items.Count == 2);
+        Core.List.Search.Text = "우유";
+        Check("본문 검색", Core.List.Items.Items.Count == 1, $"{Core.List.Items.Items.Count} / " + string.Join(" | ", Core.Notes.Select(x => x.PlainText.Length + ":" + x.Matches("우유"))));
+        Shot(Core.List, Path.Combine(output, "list-search.png"));
+        Core.List.Search.Text = "빨간";
+        Check("이미지 설명 검색", Core.List.Items.Items.Count == 1);
+        Core.List.Search.Text = "없는말";
+        Check("검색 결과 없음", Core.List.Items.Items.Count == 0 && Core.List.EmptyText.Text != "");
+        Core.List.Search.Text = "";
+        Shot(Core.List, Path.Combine(output, "list.png"));
+
+        // 저장과 불러오기
+        w.Left = 200; w.Top = 150; w.Width = 400;
+        Pump(700);
+        var loaded = new Store(dir);
+        Check("자동 저장", loaded.Load() == null && loaded.Data.Notes.Count == 2);
+        var copy = loaded.Data.Notes.First(n => n.Id == note.Id);
+        Check("위치와 크기 저장", copy.Left == 200 && copy.Top == 150 && copy.Width == 400, $"{copy.Left},{copy.Top},{copy.Width}");
+        var doc = new FlowDocument();
+        RichText.Write(doc, copy.Body);
+        static string Json(object o) => System.Text.Json.JsonSerializer.Serialize(o);
+        Check("서식 왕복", Json(RichText.Read(doc)) == Json(note.Body));
+        var nested = new List<Para> { new() { Level = 1, Spans = { new Span { Text = "가" } } }, new() { Level = 2, Spans = { new Span { Text = "나" } } }, new() { Level = 1, Spans = { new Span { Text = "다" } } }, new() };
+        RichText.Write(doc, nested);
+        Check("중첩 목록 왕복", Json(RichText.Read(doc)) == Json(nested));
+
+        // 닫기, 다시 열기
+        w2.HandleKey(Key.W, ModifierKeys.Control);
+        Check("닫아도 메모 유지", Core.Notes.Count == 2 && !w2.Note.IsOpen);
+        w2 = Core.OpenNote(w2.Note);
+        w2.CommitText();
+        Check("다시 열기", w2.Note.PlainText == "회의 준비 자료" && w2.SourceRow.IsVisible);
+        var blank = Core.NewNote(w);
+        blank.Close();
+        Check("빈 메모는 남지 않음", Core.Notes.Count == 2);
+
+        // 붙여넣기 정리: 실제 클립보드는 건드리지 않고 이벤트만 확인한다.
+        var rich = new DataObject();
+        rich.SetData(DataFormats.UnicodeText, "평문");
+        rich.SetData(DataFormats.Rtf, @"{\rtf1 rich}");
+        var paste = new DataObjectPastingEventArgs(rich, false, DataFormats.Rtf);
+        w.Editor.RaiseEvent(paste);
+        Check("붙여넣기는 텍스트만", paste.FormatToApply == DataFormats.UnicodeText && !paste.DataObject.GetDataPresent(DataFormats.Rtf));
+
+        TestSections(output, dir);
+        TestImages(output, dir);
+        TestDrawing(output);
+        TestBlocks(output, dir);
+        TestBlocks(output, dir);
+        TestTextArea(output);
+        TestToolbar(output);
+        TestFold(output, dir);
+        TestRange(output, dir);
+        TestHint();
+        TestStartup(dir);
+        TestRename(output);
+        // 목록에서 클릭하면 맨 앞으로
+        Core.RefreshLists(); Pump();
+        int Depth(Window x)
+        {
+            int depth = 0, found = -1; var target = new System.Windows.Interop.WindowInteropHelper(x).Handle;
+            Native.EnumWindows((hwnd, _) => { if (hwnd == target) found = depth; depth++; return true; }, IntPtr.Zero);
+            return found;
+        }
+        void ClickCard(Note target) =>
+            ((UIElement)Core.List!.Items.Items.Cast<ListBoxItem>().First(i => i.Tag == target).Content).RaiseEvent(
+                new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
+        ClickCard(note); Pump(); bool one = Depth(w) < Depth(w2) && Depth(w) < Depth(Core.List!);
+        ClickCard(w2.Note); Pump(); bool two = Depth(w2) < Depth(w) && Depth(w2) < Depth(Core.List!);
+        Check("목록에서 클릭하면 맨 앞으로", one && two && !w.Topmost && !w2.Topmost);
+        w.WindowState = WindowState.Minimized; Pump();
+        ClickCard(note); Pump();
+        Check("최소화한 메모도 복원", w.WindowState == WindowState.Normal && Depth(w) < Depth(w2));
+        w2.Close(); Pump();
+        ClickCard(w2.Note); Pump();
+        Check("닫힌 메모도 열림", Core.Windows.TryGetValue(w2.Note.Id, out var reopened) && Depth(reopened) < Depth(w));
+        w2 = Core.Windows[w2.Note.Id];
+
+        // 제목, 기본 색, 전체 적용
+        w.TitleBox.Text = "주말 할 일";
+        Check("제목 저장과 검색", note.Title == "주말 할 일" && note.Matches("주말") && w.Title == "주말 할 일");
+        Check("처음 기본 색은 오션", new Settings().DefaultColor == "Ocean" && new Note().Color == "Ocean");
+        Core.SetDefaultColor("Lavender");
+        var colored = Core.NewNote(w);
+        Check("새 메모는 기본 색을 따름", colored.Note.Color == "Lavender" && note.Color == "Mint");
+        colored.Close();
+        Shot(Core.List, Path.Combine(output, "list-light.png"));
+        Core.List.ShowSettings(true);
+        Shot(Core.List, Path.Combine(output, "settings-light.png"));
+        Core.List.ShowSettings(false);
+        Core.ApplyColorToAll("Rose");
+        Check("모든 메모에 색 적용", Core.Notes.All(x => x.Color == "Rose"));
+        Core.SetDefaultColor("Ocean");
+        Core.ApplyColorToAll("Ocean");
+
+        // 이전 앱의 메모 가져오기
+        var old = Path.Combine(output, "old"); var fresh = Path.Combine(output, "fresh");
+        foreach (var d in new[] { old, fresh }) if (Directory.Exists(d)) Directory.Delete(d, true);
+        Directory.CreateDirectory(Path.Combine(old, "images"));
+        File.Copy(file, Path.Combine(old, "images", "p.png"));
+        var oldJson = "{\"Settings\":{\"LastColor\":\"Pink\"},\"Notes\":[{\"Id\":\"x\",\"Color\":\"Green\",\"Left\":\"NaN\",\"Top\":50,\"Width\":320,\"Body\":[{\"Spans\":[{\"Text\":\"옛 메모\",\"Bold\":true}]}],\"Images\":[{\"File\":\"p.png\"}],\"Tasks\":[{\"Text\":\"할 일\"}]}]}";
+        File.WriteAllText(Path.Combine(old, "notes.json"), oldJson);
+        var import = new Store(fresh);
+        bool did = import.ImportFrom(old);
+        var again = new Store(fresh); again.Load();
+        var moved = again.Data.Notes.Single();
+        Check("이전 메모 가져오기", did && moved is { Color: "Mint", Width: 344 } && moved.PlainText.StartsWith("옛 메모") && moved.Tasks!.Count == 1 && File.Exists(again.ImagePath(moved.Images[0])));
+        Check("원본은 그대로", File.ReadAllText(Path.Combine(old, "notes.json")) == oldJson && Directory.GetFiles(old).Length == 1);
+        Check("두 번 가져오지 않음", !again.ImportFrom(old));
+
+        // 어두운 테마, 설정
+        Core.Settings.Theme = "Dark"; Core.ApplyTheme();
+        Shot(w, Path.Combine(output, "note-dark.png"));
+        Core.List.ShowSettings(true);
+        Shot(Core.List, Path.Combine(output, "settings-dark.png"));
+        Core.List.ShowSettings(false);
+
+        // 화면 고정: 작업 영역이 줄었다가 원래대로 돌아와야 한다.
+        double before = Native.WorkArea(Core.List).Width;
+        Core.List.SetDocked(true); Pump(500);
+        double during = Native.WorkArea(Core.List).Width;
+        Core.List.SetDocked(false); Pump(500);
+        Check("화면 고정/해제", during < before && Native.WorkArea(Core.List).Width == before, $"{before} {during} {Native.WorkArea(Core.List).Width}");
+
+        // 화면 캡처 함수와 출처
+        var shot = Native.CaptureScreen(new Native.RECT { Left = 0, Top = 0, Right = 50, Bottom = 40 });
+        Check("화면 캡처", shot.PixelWidth == 50 && shot.PixelHeight == 40);
+        var capture = new CaptureWindow();
+        capture.Show(); Pump(200);
+        Native.GetWindowRect(new System.Windows.Interop.WindowInteropHelper(capture).Handle, out var covered);
+        var virt = Native.VirtualScreen();
+        capture.Close();
+        Check("캡처 창이 전체 화면을 덮음", covered.Width == virt.Width && covered.Height == virt.Height, $"{covered.Width}x{covered.Height} / {virt.Width}x{virt.Height}");
+        Check("주소 정리", SourceTracker.NormalizeUrl("example.com/x") == "https://example.com/x" && SourceTracker.NormalizeUrl("검색어 입력") == null);
+        Check("브라우저 제목 정리", SourceTracker.CleanTitle("뉴스 - Google Chrome") == "뉴스");
+
+        // 삭제
+        Core.Settings.ConfirmDelete = false;
+        w.HandleKey(Key.D, ModifierKeys.Control);
+        Check("삭제하면 이미지도 삭제", Core.Notes.Count == 1 && !File.Exists(file));
+
+        // 손상된 파일 복구
+        Core.Flush();
+        var json = Path.Combine(dir, "notes.json");
+        File.WriteAllText(json, "{ 손상");
+        var recovered = new Store(dir);
+        Check("손상 시 백업 복구", recovered.Load() != null && recovered.Data.Notes.Count >= 1 && Directory.GetFiles(dir, "notes.damaged-*").Length == 1);
+
+        SourceTracker.Stop();
+        Console.WriteLine(_failed == 0 ? "모두 통과" : $"{_failed}개 실패");
+        return _failed;
+    }
+}

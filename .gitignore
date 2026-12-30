@@ -1,0 +1,12 @@
+# 빌드 중간 결과
+bin/
+obj/
+.vs/
+*.user
+
+# 실행 파일과 배포 파일은 GitHub Releases에 올린다
+Release/
+*.exe
+*.zip
+publish/
+test-output/
