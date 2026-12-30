@@ -51,6 +51,12 @@ public abstract class RichLine
 /// <summary>작업 항목 하나. 번호는 목록에서의 순서로 정해진다.</summary>
 public class TaskItem : RichLine { }
 
+/// <summary>완료한 작업.</summary>
+public class DoneTask : RichLine
+{
+    public DateTime Done { get; set; }
+}
+
 /// <summary>일정 하나. 월이나 일이 0이면 아직 고르지 않은 것이다.</summary>
 public class ScheduleItem : RichLine
 {
@@ -134,6 +140,7 @@ public class Note
     public List<NoteImage> Images { get; set; } = new();
     public SourceInfo? Source { get; set; }
     public List<TaskItem>? Tasks { get; set; }           // null이면 작업 항목을 넣지 않은 메모
+    public List<DoneTask> Done { get; set; } = new();    // 완료한 작업. 최근에 끝낸 것이 앞에 온다.
     public List<ScheduleYear>? Schedule { get; set; }    // null이면 일정표를 넣지 않은 메모
     public bool ScheduleFirst { get; set; }              // 예전 버전의 순서 값. Order가 없을 때만 쓴다.
     public List<string>? Order { get; set; }             // 본문, 작업 항목, 일정표의 위아래 순서
@@ -171,12 +178,16 @@ public class Note
         }
     }
 
+    /// <summary>검색할 때만 본문 뒤에 붙이는 완료한 작업.</summary>
+    [JsonIgnore]
+    public string DoneText => string.Concat(Done.Select(d => $"\n완료: {d.Text}"));
+
     [JsonIgnore]
     public bool IsEmpty => string.IsNullOrWhiteSpace(Title) && Images.Count == 0 && Tasks == null && Schedule == null && Body.All(p => p.Spans.All(s => string.IsNullOrWhiteSpace(s.Text)));
 
     public bool Matches(string query) =>
         query.Split(' ', StringSplitOptions.RemoveEmptyEntries).All(word =>
-            Has(PlainText, word) || Images.Any(i => Has(i.Description, word)) ||
+            Has(PlainText, word) || Done.Any(d => Has(d.Text, word)) || Images.Any(i => Has(i.Description, word)) ||
             Has(Source?.Title, word) || Has(Source?.Url, word));
 
     static bool Has(string? text, string word) =>

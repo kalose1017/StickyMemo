@@ -16,6 +16,9 @@ class SectionsView
     readonly Note _note;
     StackPanel? _taskRows;
     Grid? _dragRow;
+    Button _doneButton = null!;
+    Border _donePanel = null!;
+    bool _doneOpen;
     readonly Dictionary<ScheduleYear, StackPanel> _carried = new(); // 연도 칸마다 이전 연도에서 이어지는 일정이 놓이는 자리
 
     /// <summary>내용이 바뀌어 필요한 높이가 달라졌을 수 있다.</summary>
@@ -83,9 +86,14 @@ class SectionsView
 
     void RemoveTasks()
     {
-        if (_note.Tasks!.Any(t => t.Text.Trim() != "") && !Confirm("작업 항목을 삭제할까요?")) return;
-        _note.Tasks = null;
-        Build();
+        if ((_note.Done.Count > 0 || _note.Tasks!.Any(t => t.Text.Trim() != "")) && !Confirm("작업 항목을 삭제할까요?")) return;
+        _w.Collapse(() =>
+        {
+            _note.Tasks = null;
+            _note.Done.Clear();
+            _doneOpen = false;
+            Build();
+        });
         Changed();
     }
 
@@ -108,12 +116,12 @@ class SectionsView
         _taskRows.MouseLeftButtonUp += (_, _) => _taskRows.ReleaseMouseCapture();
         _taskRows.LostMouseCapture += (_, _) => EndDrag();
 
-        return Section(BlockFlow.Tasks, "작업 항목", new[] { Icon("\uE710", "작업 추가", AddTask), Icon("\uE74D", "작업 항목 전체 삭제", RemoveTasks, 12) }, _taskRows);
+        return Section(BlockFlow.Tasks, "작업 항목", new[] { Icon("\uE710", "작업 추가", AddTask), Icon("\uE74D", "작업 항목 전체 삭제", RemoveTasks, 12) }, new StackPanel { Children = { BuildDone(), _taskRows } }, _doneButton);
     }
 
     Grid TaskRow(TaskItem task)
     {
-        var row = Row(28);
+        var row = Row(26, 22);
         row.Tag = task;
         var number = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         number.SetResourceReference(TextBlock.ForegroundProperty, "NoteAccent");
@@ -130,7 +138,7 @@ class SectionsView
         }
         badge.MouseLeftButtonDown += StartDrag;
         gripArea.MouseLeftButtonDown += StartDrag;
-        row.Children.Add(badge);
+        Put(row, badge, 1);
 
         var text = Field(task, "작업 내용", AddTask);
         text.PreviewKeyDown += (_, e) =>
@@ -141,17 +149,166 @@ class SectionsView
             text.Focus();
             e.Handled = true;
         };
-        Put(row, text, 1);
+        Put(row, text, 2);
         Put(row, Icon("\uE711", "작업 삭제", () =>
         {
             _note.Tasks!.Remove(task);
             _taskRows!.Children.Remove(row);
             Renumber();
             Changed();
-        }, 10), 2);
-        Put(row, gripArea, 3);
+        }, 10), 3);
+        Put(row, gripArea, 4);
+        Button complete = null!;
+        complete = Icon("\uEA3A", "작업 완료", () => Complete(task, row, complete, text), 15);
+        complete.HorizontalAlignment = HorizontalAlignment.Right;
+        complete.Width = 22;
+        Put(row, complete, 0);
         Back(row, filled: true);
         return row;
+    }
+
+    // ---- 완료한 작업 ----
+
+    static readonly TimeSpan CompleteDelay = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>체크 표시와 취소선을 잠깐 보여 준 뒤 완료 목록으로 옮긴다. 그 전에 다시 누르면 취소된다.</summary>
+    void Complete(TaskItem task, Grid row, Button check, RichField text)
+    {
+        if (task.Text.Trim() == "") { text.Focus(); return; } // 내용이 없으면 완료할 것이 없다.
+        if (check.Tag is DispatcherTimer pending)
+        {
+            pending.Stop();
+            check.Tag = null;
+            check.Content = "\uEA3A";
+            text.Opacity = 1;
+            row.Children.Remove(row.Children.OfType<System.Windows.Shapes.Line>().Single());
+            return;
+        }
+        check.Content = "\uE930";
+        text.Opacity = 0.55;
+        // 저장되는 서식을 건드리지 않도록 선만 덧그린다.
+        var measure = new TextBlock { Text = task.Text, FontSize = text.FontSize, FontFamily = text.FontFamily };
+        measure.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var line = new System.Windows.Shapes.Line { X2 = Math.Min(measure.DesiredSize.Width, Math.Max(0, text.ActualWidth - 10)), StrokeThickness = 1.2, Margin = new Thickness(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+        line.SetResourceReference(Shape.StrokeProperty, "NoteAccent");
+        Put(row, line, 2);
+        var timer = new DispatcherTimer { Interval = CompleteDelay };
+        check.Tag = timer;
+        timer.Tick += (_, _) => { timer.Stop(); Finish(task); };
+        timer.Start();
+    }
+
+    void Finish(TaskItem task)
+    {
+        if (_note.Tasks == null || !_note.Tasks.Remove(task)) return;
+        _note.Done.Insert(0, new DoneTask { Text = task.Text, Spans = task.Spans, Done = DateTime.Now });
+        if (_taskRows!.Children.Cast<Grid>().FirstOrDefault(r => r.Tag == task) is { } row) _taskRows.Children.Remove(row);
+        Renumber(); // 뒤의 작업들이 한 단계씩 올라온다.
+        ShowDone();
+        Changed();
+    }
+
+    /// <summary>완료한 작업을 할 일 목록의 맨 아래로 되돌린다.</summary>
+    void Restore(DoneTask done)
+    {
+        if (!_note.Done.Remove(done)) return;
+        var task = new TaskItem { Text = done.Text, Spans = done.Spans };
+        _note.Tasks!.Add(task);
+        _taskRows!.Children.Add(TaskRow(task));
+        Renumber();
+        AfterDoneRemoved();
+    }
+
+    void AfterDoneRemoved()
+    {
+        if (_note.Done.Count == 0 && _doneOpen) ToggleDone();
+        else ShowDone();
+        Changed();
+    }
+
+    /// <summary>완료 목록을 펼치면 아래 내용이 밀려나고, 닫으면 다시 올라온다.</summary>
+    internal void ToggleDone()
+    {
+        _doneOpen = !_doneOpen;
+        if (_doneOpen) _w.Expand(ShowDone);
+        else _w.Collapse(ShowDone);
+    }
+
+    /// <summary>제목 옆의 '완료 N' 단추와, 제목 아래에 펼쳐지는 목록 자리를 만든다.</summary>
+    UIElement BuildDone()
+    {
+        _doneButton = new Button
+        {
+            Style = (Style)Application.Current.FindResource("IconButton"), FontFamily = (FontFamily)Application.Current.FindResource("TextFont"), FontSize = 12,
+            Width = double.NaN, Height = 22, Padding = new Thickness(8, 0, 8, 1), Margin = new Thickness(8, 1, 0, 0), BorderThickness = new Thickness(1), Cursor = Cursors.Arrow,
+        };
+        _doneButton.SetResourceReference(Control.BorderBrushProperty, "NoteLine");
+        _doneButton.Click += (_, _) => ToggleDone();
+        _donePanel = new Border { CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), Padding = new Thickness(10, 4, 4, 6), Margin = new Thickness(0, 0, 0, 8) };
+        _donePanel.SetResourceReference(Border.BorderBrushProperty, "NoteAccent");
+        ShowDone();
+        return _donePanel;
+    }
+
+    void ShowDone()
+    {
+        int count = _note.Done.Count;
+        _doneButton.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _doneButton.Content = $"완료 {count}";
+        _doneButton.ToolTip = _doneOpen ? "완료한 작업 닫기" : "완료한 작업 보기";
+        _doneButton.SetResourceReference(Control.BackgroundProperty, _doneOpen ? "NotePill" : "NoteBg");
+        _doneButton.SetResourceReference(Control.ForegroundProperty, _doneOpen ? "NotePillFg" : "NoteAccent");
+        _donePanel.Visibility = _doneOpen && count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (_donePanel.Visibility != Visibility.Visible) { _donePanel.Child = null; return; }
+
+        double offset = (_donePanel.Child as DockPanel)?.Children.OfType<ScrollViewer>().First().VerticalOffset ?? 0;
+        var title = Label("완료한 작업", 13, "NoteAccent");
+        title.FontWeight = FontWeights.SemiBold;
+        var top = new DockPanel { LastChildFill = false, Children = { title, Right(Icon("\uE711", "완료한 작업 닫기", ToggleDone, 10)), Right(Icon("\uE74D", "완료한 작업 모두 지우기", ClearDone, 12)) } };
+        DockPanel.SetDock(top, Dock.Top);
+        var list = new StackPanel();
+        foreach (var day in _note.Done.GroupBy(d => d.Done.Date))
+        {
+            var date = Label(DayName(day.Key), 11, "NoteSub");
+            date.Margin = new Thickness(0, 5, 0, 1);
+            list.Children.Add(date);
+            foreach (var done in day) list.Children.Add(DoneRow(done));
+        }
+        var scroll = new ScrollViewer { Content = list, MaxHeight = 190, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
+        scroll.PreviewMouseWheel += (_, e) =>
+        {
+            // 더 굴릴 곳이 없으면 바깥 목록이 이어서 스크롤되게 한다.
+            if (e.Delta > 0 ? scroll.VerticalOffset > 0 : scroll.VerticalOffset < scroll.ScrollableHeight) return;
+            e.Handled = true;
+            _w.TaskScroll.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta) { RoutedEvent = UIElement.MouseWheelEvent });
+        };
+        _donePanel.Child = new DockPanel { Children = { top, scroll } };
+        scroll.ScrollToVerticalOffset(offset);
+    }
+
+    static string DayName(DateTime day) =>
+        day == DateTime.Today ? "오늘" : day == DateTime.Today.AddDays(-1) ? "어제" : day.Year == DateTime.Today.Year ? $"{day:M월 d일}" : $"{day:yyyy년 M월 d일}";
+
+    UIElement DoneRow(DoneTask done)
+    {
+        var row = new Grid { Tag = done, MinHeight = 28 };
+        foreach (var width in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto }) row.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
+        var check = Label("\uE930", 14, "NoteAccent");
+        check.FontFamily = (FontFamily)Application.Current.FindResource("Icons");
+        row.Children.Add(check);
+        var text = RichText(done, "NoteSub");
+        text.Margin = new Thickness(8, 4, 4, 4);
+        Put(row, text, 1);
+        Put(row, Icon("\uE7A7", "할 일로 되돌리기", () => Restore(done), 12), 2);
+        Put(row, Icon("\uE711", "기록 지우기", () => { _note.Done.Remove(done); AfterDoneRemoved(); }, 10), 3);
+        return row;
+    }
+
+    void ClearDone()
+    {
+        if (!Confirm("완료한 작업을 모두 지울까요?")) return;
+        _note.Done.Clear();
+        AfterDoneRemoved();
     }
 
     internal void AddTask()
@@ -245,7 +402,7 @@ class SectionsView
             var row = ScheduleRow(year, item, rows, Sort);
             rows.Children.Add(row);
             Changed();
-            Dispatcher.BeginInvoke(DispatcherPriority.Input, () => { row.BringIntoView(); row.Children[0].Focus(); });
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, () => { row.BringIntoView(); row.MoveFocus(new TraversalRequest(FocusNavigationDirection.First)); });
         }
 
         foreach (var item in year.Items) rows.Children.Add(ScheduleRow(year, item, rows, Sort));
@@ -304,34 +461,25 @@ class SectionsView
 
     UIElement CarriedRow(int from, int year, ScheduleItem item)
     {
-        TextBlock Label(string text, double size, string color)
-        {
-            var t = new TextBlock { Text = text, FontSize = size, VerticalAlignment = VerticalAlignment.Center };
-            t.SetResourceReference(TextBlock.ForegroundProperty, color);
-            return t;
-        }
         var end = item.End!.Value;
         var until = Label($"↳ {(end.Year > year ? $"{end.Year}년 " : "")}{end.Month}월 {end.Day}일까지", 13, "NoteAccent");
         until.FontWeight = FontWeights.SemiBold;
         var origin = Label($"{from}년부터", 11, "NoteSub");
-        DockPanel.SetDock(origin, Dock.Right);
-        var text = Label("", 13, item.Text == "" ? "NoteSub" : "NoteFg");
-        text.TextWrapping = TextWrapping.Wrap;
+        origin.Margin = new Thickness(8, 0, 0, 0);
+        Grid.SetColumn(origin, 2);
+        var text = RichText(item, item.Text == "" ? "NoteSub" : "NoteFg");
         if (item.Text == "") text.Text = "일정 내용";
-        else foreach (var s in item.GetSpans())
-        {
-            var run = new Run(s.Text) { FontWeight = s.Bold ? FontWeights.Bold : FontWeights.Normal, FontStyle = s.Italic ? FontStyles.Italic : FontStyles.Normal };
-            if (s.Underline) run.TextDecorations.Add(TextDecorations.Underline);
-            if (s.Strike) run.TextDecorations.Add(TextDecorations.Strikethrough);
-            text.Inlines.Add(run);
-        }
+        text.Margin = new Thickness(8, 0, 0, 0);
+        Grid.SetColumn(text, 1);
         var back = new Rectangle { RadiusX = 10, RadiusY = 10, StrokeThickness = 1, StrokeDashArray = { 4, 3 } };
         back.SetResourceReference(Shape.FillProperty, "NoteItem");
         back.SetResourceReference(Shape.StrokeProperty, "NoteAccent");
+        var line = new Grid { Margin = new Thickness(9, 7, 9, 8), Children = { until, text, origin } };
+        foreach (var width in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto }) line.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
         var row = new Grid
         {
             Margin = new Thickness(0, 0, 0, 5), Cursor = Cursors.Hand, ToolTip = $"{from}년 일정에서 이어집니다. 누르면 원래 일정으로 갑니다.",
-            Children = { back, new StackPanel { Margin = new Thickness(9, 6, 9, 7), Children = { new DockPanel { Children = { origin, until } }, text } } },
+            Children = { back, line },
         };
         AutomationProperties.SetName(row, $"{until.Text} {item.Text}");
         row.MouseLeftButtonUp += (_, e) => { GoTo(item); e.Handled = true; };
@@ -345,32 +493,52 @@ class SectionsView
         if (row != null) FocusField(row);
     }
 
+    const int NextYear = 13; // 종료 월 목록의 '다음 해로'
+
     /// <summary>
     /// 일정 한 줄. 하루짜리는 날짜와 내용이 한 줄에 놓이고,
-    /// 연속 일정은 시작일과 기간, 종료일, 내용이 위아래로 놓인다.
+    /// 연속 일정은 첫 줄에 시작일부터 종료일까지, 둘째 줄에 내용이 놓인다.
     /// </summary>
     Grid ScheduleRow(ScheduleYear year, ScheduleItem item, StackPanel rows, Action<UIElement?> sort)
     {
-        var row = Row(56, 54);
-        row.Tag = item;
+        var row = new Grid { Margin = new Thickness(0, 0, 0, 5), Tag = item };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, MinWidth = 80 });
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.RowDefinitions.Add(new RowDefinition { MinHeight = 34 });
         row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        ComboBox month = Combo("월", Array.Empty<int>(), "", 0), day = Combo("일", Array.Empty<int>(), "", 0);
-        ComboBox endYear = Combo("종료 연도", Array.Empty<int>(), "", 0), endMonth = Combo("종료 월", Array.Empty<int>(), "", 0), endDay = Combo("종료 일", Array.Empty<int>(), "", 0);
-        (endYear.Width, endMonth.Width, endDay.Width) = (78, 56, 54);
-        (endMonth.Tag, endDay.Tag) = ("월", "일");
+        ComboBox month = DateCombo("월", "월"), day = DateCombo("일", "일");
+        ComboBox endYear = DateCombo("종료 연도", "연도"), endMonth = DateCombo("종료 월", "월"), endDay = DateCombo("종료 일", "일");
         var text = Field(item, "일정 내용", null);
 
         var days = new TextBlock { FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
         days.SetResourceReference(TextBlock.ForegroundProperty, "NoteAccent");
-        var badge = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(6, 1, 6, 2), Margin = new Thickness(2, 0, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Child = days };
+        var badge = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(6, 1, 6, 2), Margin = new Thickness(3, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Child = days };
         badge.SetResourceReference(Border.BackgroundProperty, "NoteItem");
 
-        var tilde = new TextBlock { Text = "~", FontSize = 13, FontWeight = FontWeights.SemiBold, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        var tilde = new TextBlock { Text = "~", FontSize = 13, FontWeight = FontWeights.SemiBold, Margin = new Thickness(2, 0, 2, 0), VerticalAlignment = VerticalAlignment.Center };
         tilde.SetResourceReference(TextBlock.ForegroundProperty, "NoteAccent");
-        var end = new StackPanel { Orientation = Orientation.Horizontal, Children = { tilde, endYear, endMonth, endDay } };
+        var from = new StackPanel { Orientation = Orientation.Horizontal, Children = { month, day, tilde } };
+        var to = new StackPanel { Orientation = Orientation.Horizontal, Children = { endYear, endMonth, endDay } };
+        // 메모가 아주 좁으면 종료일이 다음 줄로 넘어간다.
+        var dates = new WrapPanel { Margin = new Thickness(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Children = { from, to, badge } };
+
+        const double buttons = 24;
+        // 며칠간 표시는 날짜 옆에 자리가 있을 때만 보인다. 그 때문에 줄이 늘어나지 않게 한다.
+        void FitBadge()
+        {
+            badge.Visibility = Visibility.Collapsed;
+            if (item.Days(year.Year) == 0) return;
+            badge.Visibility = Visibility.Visible;
+            if (row.ActualWidth == 0) return;
+            foreach (var e in new UIElement[] { from, to, badge }) e.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            double room = row.ActualWidth - buttons * 2 - dates.Margin.Left;
+            double both = from.DesiredSize.Width + to.DesiredSize.Width;
+            if (both <= room && both + badge.DesiredSize.Width > room) badge.Visibility = Visibility.Collapsed;
+        }
+        row.SizeChanged += (_, e) => { if (e.WidthChanged) FitBadge(); };
 
         bool filling = false;
         // 고를 수 있는 날짜와 배치를 지금 값에 맞춘다.
@@ -387,18 +555,20 @@ class SectionsView
                 Fill(endYear, Enumerable.Range(min.Year, Math.Max(item.EndYear, year.Year + 10) - min.Year + 1), "{0}년", item.EndYear);
                 int m = item.EndYear == min.Year ? min.Month : 1;
                 Fill(endMonth, Enumerable.Range(m, 13 - m), "{0}월", item.EndMonth);
+                if (item.EndYear == year.Year) endMonth.Items.Add(new ComboBoxItem { Content = "다음 해로", Tag = NextYear });
                 int last = item.EndMonth == 0 ? 31 : DateTime.DaysInMonth(item.EndYear, item.EndMonth);
                 int d = item.EndYear == min.Year && item.EndMonth == min.Month ? min.Day : 1;
                 Fill(endDay, Enumerable.Range(d, last - d + 1), "{0}일", item.EndDay);
             }
-            int count = item.Days(year.Year);
-            days.Text = $"{count}일간";
-            badge.Visibility = range && count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            end.Visibility = range ? Visibility.Visible : Visibility.Collapsed;
-            Grid.SetRow(text, range ? 2 : 0);
-            Grid.SetColumn(text, range ? 0 : 2);
-            Grid.SetColumnSpan(text, range ? 5 : 1);
-            text.Margin = range ? new Thickness(4, 0, 8, 4) : new Thickness();
+            days.Text = $"{item.Days(year.Year)}일간";
+            tilde.Visibility = to.Visibility = range ? Visibility.Visible : Visibility.Collapsed;
+            endYear.Visibility = item.EndYear != year.Year ? Visibility.Visible : Visibility.Collapsed; // 연도는 해를 넘길 때만 보인다.
+            Grid.SetColumnSpan(dates, range ? 2 : 1);
+            Grid.SetRow(text, range ? 1 : 0);
+            Grid.SetColumn(text, range ? 0 : 1);
+            Grid.SetColumnSpan(text, range ? 4 : 1);
+            text.Margin = range ? new Thickness(4, -4, 8, 4) : new Thickness();
+            FitBadge();
             filling = false;
         }
         void Pick(ComboBox c, Action<int> set) => OnPicked(c, () =>
@@ -421,13 +591,16 @@ class SectionsView
             if (item.EndYear == year.Year && v > year.Year) (item.EndMonth, item.EndDay) = (1, 1);
             item.EndYear = v;
         });
-        Pick(endMonth, v => { item.EndMonth = v; item.EndDay = Math.Min(item.EndDay, DateTime.DaysInMonth(item.EndYear, v)); });
+        Pick(endMonth, v =>
+        {
+            if (v == NextYear) { (item.EndYear, item.EndMonth, item.EndDay) = (item.EndYear + 1, 1, 1); return; }
+            item.EndMonth = v; 
+            item.EndDay = Math.Min(item.EndDay, DateTime.DaysInMonth(item.EndYear, v));
+        });
         Pick(endDay, v => item.EndDay = v);
 
-        row.Children.Add(month);
-        Put(row, day, 1);
-        Put(row, text, 2);
-        Put(row, badge, 2);
+        row.Children.Add(dates);
+        Put(row, text, 1);
         Button toggle = null!;
         void ShowToggle()
         {
@@ -444,17 +617,17 @@ class SectionsView
             Changed();
         }, 15);
         toggle.FontFamily = new FontFamily("Segoe UI Symbol"); // 아이콘 글꼴에는 없는 글자
+        toggle.Width = buttons;
         ShowToggle();
-        Put(row, toggle, 3);
-        Put(row, Icon("\uE711", "일정 삭제", () =>
+        Put(row, toggle, 2);
+        var delete = Icon("\uE711", "일정 삭제", () =>
         {
             year.Items.Remove(item);
             rows.Children.Remove(row);
             Changed();
-        }, 10), 4);
-        Grid.SetRow(end, 1);
-        Grid.SetColumnSpan(end, 5);
-        row.Children.Add(end);
+        }, 10);
+        delete.Width = buttons;
+        Put(row, delete, 3);
         Back(row, filled: false);
         Refresh();
         return row;
@@ -464,13 +637,36 @@ class SectionsView
 
     // ---- 공통 부품 ----
 
-    UIElement Section(string block, string title, IEnumerable<Button> buttons, UIElement content)
+    static TextBlock Label(string text, double size, string color)
+    {
+        var t = new TextBlock { Text = text, FontSize = size, VerticalAlignment = VerticalAlignment.Center };
+        t.SetResourceReference(TextBlock.ForegroundProperty, color);
+        return t;
+    }
+
+    /// <summary>서식을 살려 보여 주기만 하는 글.</summary>
+    static TextBlock RichText(RichLine line, string color)
+    {
+        var text = Label("", 13, color);
+        text.TextWrapping = TextWrapping.Wrap;
+        foreach (var s in line.GetSpans())
+        {
+            var run = new Run(s.Text) { FontWeight = s.Bold ? FontWeights.Bold : FontWeights.Normal, FontStyle = s.Italic ? FontStyles.Italic : FontStyles.Normal };
+            if (s.Underline) run.TextDecorations.Add(TextDecorations.Underline);
+            if (s.Strike) run.TextDecorations.Add(TextDecorations.Strikethrough);
+            text.Inlines.Add(run);
+        }
+        return text;
+    }
+
+    UIElement Section(string block, string title, IEnumerable<Button> buttons, UIElement content, UIElement? beside = null)
     {
         var name = new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         name.SetResourceReference(TextBlock.ForegroundProperty, "NoteAccent");
         var grip = new TextBlock { Text = "\uE76F", FontFamily = (FontFamily)Application.Current.FindResource("Icons"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 6, 0) };
         grip.SetResourceReference(TextBlock.ForegroundProperty, "NoteAccent");
         var left = new StackPanel { Orientation = Orientation.Horizontal, Children = { grip, name } };
+        if (beside != null) left.Children.Add(beside);
         var right = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         foreach (var b in buttons) right.Children.Add(b);
         var header = new Grid
@@ -537,6 +733,13 @@ class SectionsView
         var c = new ComboBox { Style = (Style)Application.Current.FindResource("NoteCombo"), Tag = name };
         AutomationProperties.SetName(c, name);
         Fill(c, values, format, selected);
+        return c;
+    }
+
+    static ComboBox DateCombo(string name, string hint)
+    {
+        var c = new ComboBox { Style = (Style)Application.Current.FindResource("DateCombo"), Tag = hint };
+        AutomationProperties.SetName(c, name);
         return c;
     }
 

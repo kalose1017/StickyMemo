@@ -156,7 +156,7 @@ public partial class ListWindow : Window
         preview.TextWrapping = TextWrapping.Wrap;
         preview.TextTrimming = TextTrimming.CharacterEllipsis;
         preview.MaxHeight = 110;
-        AddPreview(preview, note.BodyText, query);
+        AddPreview(preview, note.BodyText + (query.Trim() != "" ? note.DoneText : ""), query);
         if (note.BodyText.Trim() != "") body.Children.Add(preview);
 
         if (note.Images.Count > 0)

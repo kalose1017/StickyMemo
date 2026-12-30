@@ -211,6 +211,52 @@
       </Setter>
     </Style>
 
+    <!-- 일정의 날짜. 글자만큼만 차지하고, 화살표는 고를 때만 글자 아래에 작게 나온다 -->
+    <Style x:Key="DateCombo" TargetType="ComboBox" BasedOn="{StaticResource NoteCombo}">
+      <Setter Property="MinHeight" Value="28"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ComboBox">
+            <Grid>
+              <ToggleButton Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                <ToggleButton.Template>
+                  <ControlTemplate TargetType="ToggleButton"><Border Background="Transparent"/></ControlTemplate>
+                </ToggleButton.Template>
+              </ToggleButton>
+              <Border x:Name="b" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="7" IsHitTestVisible="False">
+                <Grid Margin="2,0">
+                  <TextBlock x:Name="hint" Text="{TemplateBinding Tag}" Foreground="{DynamicResource NoteSub}" VerticalAlignment="Center" Visibility="Collapsed" Margin="3,0"/>
+                  <TextBlock Text="{TemplateBinding SelectionBoxItem}" VerticalAlignment="Center"/>
+                  <TextBlock x:Name="arrow" Text="&#xE70D;" FontFamily="{StaticResource Icons}" FontSize="6" Foreground="{DynamicResource NoteSub}" HorizontalAlignment="Center" VerticalAlignment="Bottom" Visibility="Hidden"/>
+                </Grid>
+              </Border>
+              <Popup x:Name="PART_Popup" Placement="Bottom" AllowsTransparency="True" Focusable="False"
+                     IsOpen="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12" Padding="4"
+                        MinWidth="68" MaxHeight="{TemplateBinding MaxDropDownHeight}" TextElement.Foreground="{DynamicResource Fg}" TextElement.FontWeight="Normal">
+                  <ScrollViewer><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/></ScrollViewer>
+                </Border>
+              </Popup>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="SelectedIndex" Value="-1">
+                <Setter TargetName="hint" Property="Visibility" Value="Visible"/>
+                <Setter TargetName="arrow" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="b" Property="Background" Value="{DynamicResource Hover}"/>
+                <Setter TargetName="arrow" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource NoteAccent}"/>
+                <Setter TargetName="arrow" Property="Visibility" Value="Visible"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <!-- 얇은 스크롤 막대 -->
     <Style TargetType="ScrollBar">
       <Style.Triggers>

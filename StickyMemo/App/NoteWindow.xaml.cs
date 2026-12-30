@@ -259,16 +259,47 @@ public partial class NoteWindow : Window
     void GrowToFit()
     {
         if (!_ready || WindowState != WindowState.Normal || (Note.Tasks == null && Note.Schedule == null && Note.Images.Count == 0)) return;
-        UpdateLayout();
-        double text = Math.Min(TextNeed, 240);
-        double body = Math.Max(text + SectionsHeight + BlockFlow.GapZones.Sum(Pictures.ZoneHeight), Pictures.FreeBottom);
-        double need = Math.Ceiling(Bar.ActualHeight + body + (ActualHeight - Body.ActualHeight)) + 1;
+        double need = NeededHeight();
         if (need <= ActualHeight) return;
         var area = Native.WorkArea(this);
         double height = Math.Max(ActualHeight, Math.Min(need, area.Height));
         // 아래로 늘리되, 화면 아래를 벗어나면 그만큼 위로 올린다.
         if (Top + height > area.Bottom) Top = Math.Max(area.Top, area.Bottom - height);
         Height = height;
+        if (_beforeExpand != null) _autoSize = (Top, Height);
+    }
+
+    /// <summary>내용이 잘리지 않는 창 높이.</summary>
+    double NeededHeight()
+    {
+        UpdateLayout();
+        double text = Math.Min(TextNeed, 240);
+        double body = Math.Max(text + SectionsHeight + BlockFlow.GapZones.Sum(Pictures.ZoneHeight), Pictures.FreeBottom);
+        return Math.Ceiling(Bar.ActualHeight + body + (ActualHeight - Body.ActualHeight)) + 1;
+    }
+
+    (double Top, double Height)? _beforeExpand; // 잠깐 펼치기 전의 창
+    (double Top, double Height) _autoSize;      // 펼치면서 자동으로 맞춘 창
+
+    /// <summary>완료 목록처럼 잠깐 펼치는 내용을 넣고 메모를 그만큼 늘린다.</summary>
+    internal void Expand(Action show)
+    {
+        _beforeExpand = _autoSize = (Top, Height);
+        show();
+        GrowToFit();
+    }
+
+    /// <summary>펼친 내용을 빼고 메모를 원래 크기로 줄인다. 그사이 사용자가 크기를 바꿨으면 그 크기를 따른다.</summary>
+    internal void Collapse(Action hide)
+    {
+        hide();
+        if (_beforeExpand is { } before && WindowState == WindowState.Normal && Math.Abs(Height - _autoSize.Height) < 1)
+        {
+            bool moved = Math.Abs(Top - _autoSize.Top) >= 1;
+            Height = Math.Min(Height, Math.Max(before.Height, NeededHeight()));
+            if (!moved) Top = before.Top;
+        }
+        _beforeExpand = null;
     }
 
     // ---- 색상 ----

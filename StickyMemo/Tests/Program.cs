@@ -71,6 +71,8 @@ static class Program
     static void Click(DependencyObject root, string tip, int index = 0) =>
         All<Button>(root).Where(b => (b.ToolTip as string) == tip).ElementAt(index).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
 
+    static ComboBox Named(DependencyObject root, string name) => All<ComboBox>(root).First(c => System.Windows.Automation.AutomationProperties.GetName(c) == name);
+
     static void TestSections(string output, string dir)
     {
         var w = Core.NewNote(null);
@@ -131,23 +133,23 @@ static class Program
             Click(w, "일정 추가", card); Pump();
             var item = n.Schedule![card].Items[^1];
             var g = All<Grid>(w.Root).First(x => x.Tag == item);
-            ((ComboBox)g.Children[0]).SelectedIndex = month - 1;
-            ((ComboBox)g.Children[1]).SelectedIndex = day - 1;
-            ((RichField)g.Children[2]).Text = text;
+            Named(g, "월").SelectedIndex = month - 1;
+            Named(g, "일").SelectedIndex = day - 1;
+            All<RichField>(g).First().Text = text;
             Pump();
         }
         Plan(0, 0, 12, 24, "송년회"); Plan(0, 1, 3, 10, "워크숍"); Plan(0, 2, 3, 2, "개강"); Plan(1, 0, 1, 2, "신년회");
-        var party = (RichField)All<Grid>(w.Root).First(g => g.Tag == n.Schedule![0].Items[^1]).Children[2];
+        var party = All<RichField>(All<Grid>(w.Root).First(g => g.Tag == n.Schedule![0].Items[^1])).First();
         party.SelectAll(); w.SetActive(party);
         foreach (var k in new[] { Key.B, Key.I, Key.U, Key.T }) w.HandleKey(k, ModifierKeys.Control);
         Check("일정에 네 가지 서식 함께", n.Schedule![0].Items[^1].Spans is [{ Text: "송년회", Bold: true, Italic: true, Underline: true, Strike: true }]);
         var expect = "개강,워크숍,송년회";
-        var ui = string.Join(",", All<Grid>(w.Root).Where(g => g.Tag is ScheduleItem i && n.Schedule![0].Items.Contains(i)).Select(g => ((RichField)g.Children[2]).Text));
+        var ui = string.Join(",", All<Grid>(w.Root).Where(g => g.Tag is ScheduleItem i && n.Schedule![0].Items.Contains(i)).Select(g => All<RichField>(g).First().Text));
         Check("날짜순 자동 정렬", string.Join(",", n.Schedule![0].Items.Select(i => i.Text)) == expect && ui == expect, ui);
         var first = All<Grid>(w.Root).First(g => g.Tag == n.Schedule[0].Items[0]);
-        ((ComboBox)first.Children[1]).SelectedIndex = 30;
-        ((ComboBox)first.Children[0]).SelectedIndex = 1; Pump();
-        Check("2월로 바꾸면 날짜 보정", ((ComboBox)first.Children[1]).Items.Count == DateTime.DaysInMonth(year, 2) && n.Schedule[0].Items.First(i => i.Text == "개강").Day == DateTime.DaysInMonth(year, 2));
+        Named(first, "일").SelectedIndex = 30;
+        Named(first, "월").SelectedIndex = 1; Pump();
+        Check("2월로 바꾸면 날짜 보정", Named(first, "일").Items.Count == DateTime.DaysInMonth(year, 2) && n.Schedule[0].Items.First(i => i.Text == "개강").Day == DateTime.DaysInMonth(year, 2));
         Click(w, "일정 삭제", 0); Pump();
         Check("일정 삭제", n.Schedule[0].Items.Count == 2);
 
@@ -274,7 +276,7 @@ static class Program
         double three = w.TextHost.ActualHeight;
         Check("세 줄이면 세 줄 높이", three > line * 2 && three < line * 3 && w.Editor.ExtentHeight <= w.Editor.ViewportHeight + 1, $"{line} {three}");
         w.Editor.AppendText(string.Concat(Enumerable.Repeat("\r\n긴 본문", 60))); Pump(150);
-        Check("아주 긴 본문은 안에서 스크롤", w.Editor.ExtentHeight > w.Editor.ViewportHeight + 50 && w.Toolbar.TranslatePoint(new Point(0, w.Toolbar.ActualHeight), w.Root).Y <= w.Root.ActualHeight + 1 && w.TaskScroll.ActualHeight > 100, $"{w.TextHost.ActualHeight} {w.TaskScroll.ActualHeight}");
+        Check("아주 긴 본문은 안에서 스크롤", w.Editor.ExtentHeight > w.Editor.ViewportHeight + 50 && w.Toolbar.TranslatePoint(new Point(0, w.Toolbar.ActualHeight), w).Y <= w.ActualHeight - 12 && w.TaskScroll.TranslatePoint(new Point(0, w.TaskScroll.ActualHeight), w.Body).Y <= w.Body.ActualHeight + 1 && w.TaskScroll.ActualHeight > 100, $"{w.TextHost.ActualHeight} {w.TaskScroll.ActualHeight}");
         w.Editor.Document.Blocks.Clear(); Pump(150);
         Check("지우면 다시 한 줄", Math.Abs(w.TextHost.ActualHeight - line) < 2, $"{w.TextHost.ActualHeight}");
         Check("아래 빈 곳을 누르면 본문 입력", w.Root.InputHitTest(w.Blank.TranslatePoint(new Point(40, w.Blank.ActualHeight / 2), w.Root)) == w.Blank);
@@ -437,7 +439,7 @@ static class Program
         {
             Click(w, "일정 추가", card); Pump();
             var i = n.Schedule[card].Items[^1];
-            ((RichField)RowOf(i).Children[2]).Text = text;
+            All<RichField>(RowOf(i)).First().Text = text;
             return i;
         }
         string Carried() => string.Join(" | ", All<Grid>(w.ScheduleScroll).Where(g => (g.ToolTip as string)?.Contains("이어집니다") == true).Select(System.Windows.Automation.AutomationProperties.GetName));
@@ -453,6 +455,8 @@ static class Program
         Check("26년 12월 31일부터 27년 1월 3일", EndOf(trip) == "2027-1-3" && trip.Days(2026) == 4 && All<TextBlock>(RowOf(trip)).Any(t => t.Text == "4일간" && t.IsVisible));
         Check("2027년에도 이어서 보임", Carried() == "↳ 1월 3일까지 신년 휴가", Carried());
         Check("2027년에 저장된 것은 원래 일정뿐", y27.Items.Count == 1 && y26.Items.Count == 2);
+        double YOf(FrameworkElement e) => e.TranslatePoint(new Point(0, e.ActualHeight / 2), RowOf(trip)).Y;
+        Check("시작일, 종료일, 며칠간이 한 줄에", new[] { "일", "종료 연도", "종료 일" }.All(x => Math.Abs(YOf(Box(trip, x)) - YOf(Box(trip, "월"))) < 1) && RowOf(trip).ActualHeight < 66, $"{RowOf(trip).ActualHeight}");
         Shot(w, Path.Combine(output, "range-light.png"));
         Core.Settings.Theme = "Dark"; Core.ApplyTheme();
         double oldWidth = w.Width; w.Width = 270;
@@ -461,7 +465,7 @@ static class Program
         Check("가장 좁은 메모에서도 종료일이 안 잘림", endBox.TranslatePoint(new Point(endBox.ActualWidth, 0), RowOf(trip)).X <= RowOf(trip).ActualWidth);
         w.Width = oldWidth; Core.Settings.Theme = "Light"; Core.ApplyTheme();
 
-        var field = (RichField)RowOf(trip).Children[2];
+        var field = All<RichField>(RowOf(trip)).First();
         field.Text = "가족 여행"; Pump();
         Check("원래 글을 고치면 이어진 줄도", Carried() == "↳ 1월 3일까지 가족 여행", Carried());
         w.Sections.GoTo(trip); Pump(100);
@@ -472,8 +476,12 @@ static class Program
         Choose(trip, "종료 연도", 2026);
         Check("시작보다 이른 종료일은 바로잡음", trip.End > trip.Start(2026) && trip.EndYear == 2026, EndOf(trip));
         Check("같은 해에 끝나면 이어진 줄 없음", Carried() == "");
+        Check("같은 해면 종료 연도를 숨김", !Box(trip, "종료 연도").IsVisible);
+        Choose(trip, "종료 월", 13);
+        Check("다음 해로", EndOf(trip) == "2027-1-1" && Box(trip, "종료 연도").IsVisible, EndOf(trip));
+        Choose(trip, "종료 연도", 2026);
         Choose(trip, "종료 월", 12); Choose(trip, "종료 일", 5);
-        Check("종료일 목록은 시작일 다음부터", Options(trip, "종료 연도")[0] == 2026 && Options(trip, "종료 월").SequenceEqual(new[] { 12 }), string.Join(",", Options(trip, "종료 월")));
+        Check("종료일 목록은 시작일 다음부터", Options(trip, "종료 연도")[0] == 2026 && Options(trip, "종료 월").SequenceEqual(new[] { 12, 13 }), string.Join(",", Options(trip, "종료 월")));
         Choose(trip, "월", 12); Choose(trip, "일", 24);
         Check("시작을 뒤로 옮기면 기간을 유지하며 따라감", EndOf(trip) == "2027-1-4", EndOf(trip));
         Check("같은 날 시작하면 먼저 끝나는 일정이 위", y26.Items[0] == party && y26.Items[1] == trip);
@@ -683,13 +691,14 @@ static class Program
         // 작업 항목
         var t = New("작업 항목", "", height: 300);
         Tasks(t, "자료 조사", "초안 작성", "검토 요청", "최종 제출");
-        t.Note.Tasks![0].SetSpans(new() { new() { Text = "자료 조사", Strike = true } });
-        t.Note.Tasks[1].SetSpans(new() { new() { Text = "초안", Bold = true }, new() { Text = " 작성" } });
+        t.Note.Done.AddRange(new DoneTask[] { new() { Text = "주제 정하기", Done = DateTime.Now }, new() { Text = "회의 자료 전달", Done = DateTime.Now.AddDays(-1) }, new() { Text = "견적서 확인", Done = DateTime.Now.AddDays(-1) } });
+        t.Note.Tasks![1].SetSpans(new() { new() { Text = "초안", Bold = true }, new() { Text = " 작성" } });
         t = Reopen(t, 356); Window(t, "tasks");
+        t.Sections.ToggleDone(); Pump(200); Window(t, "done"); t.Sections.ToggleDone();
 
         // 일정표와 연속 일정
         var c = New("연말 계획", "", height: 300);
-        Plans(c); c = Reopen(c, 505); Window(c, "schedule");
+        Plans(c); c = Reopen(c, 440); Window(c, "schedule");
 
         // 이미지
         var photo = new DrawingVisual();
@@ -736,6 +745,89 @@ static class Program
         Window(Core.List, "list");
         Core.List.Height = 624; Core.List.ShowSettings(true); Pump(); Core.List.StartupBox.IsChecked = true; Core.List.SourceBox.IsChecked = true;
         Window(Core.List, "settings");
+    }
+
+    /// <summary>작업 완료, 완료 목록 펼치기와 닫기, 되돌리기를 확인한다.</summary>
+    static void TestDone(string output, string dir)
+    {
+        Core.Settings.ConfirmDelete = false;
+        var w = Core.NewNote(null);
+        var n = w.Note;
+        w.TitleBox.Text = "이번 주"; w.Left = 300; w.Top = 40;
+        Click(w, "작업 항목 넣기"); Pump();
+        for (int i = 0; i < 3; i++) Click(w, "작업 추가");
+        Pump(200);
+        var fields = All<RichField>(w.TaskScroll).ToList();
+        var names = new[] { "샘플 정리", "문서 업데이트", "체커 추가", "보고서 수정" };
+        for (int i = 0; i < 4; i++) fields[i].Text = names[i];
+        n.Tasks![1].SetSpans(new() { new() { Text = "문서", Bold = true }, new() { Text = " 업데이트" } });
+        Click(w, "일정표 넣기"); Pump(200);
+        string Shown() => string.Join(",", All<Grid>(w.TaskScroll).Where(g => g.Tag is TaskItem).Select(g => ((TextBlock)((Border)g.Children[0]).Child).Text + All<RichField>(g).First().Text));
+        string Done() => string.Join(",", n.Done.Select(d => d.Text));
+        Button? Chip() => All<Button>(w.TaskScroll).FirstOrDefault(b => b.IsVisible && b.Content is string s && s.StartsWith("완료 "));
+        void Check1(int index) => Click(w.TaskScroll, "작업 완료", index);
+        double Y(FrameworkElement e) => e.TranslatePoint(new Point(), w.Body).Y;
+
+        Check("완료한 것이 없으면 단추 숨김", Chip() == null);
+        Check1(1); Pump(100);
+        Check("누른 직후에는 남아 있음", n.Tasks.Count == 4 && n.Done.Count == 0);
+        Shot(w, Path.Combine(output, "done-check.png"));
+        Pump(600);
+        Check("완료하면 뒤 작업이 한 단계씩 올라옴", Shown() == "1샘플 정리,2체커 추가,3보고서 수정", Shown());
+        Check("완료한 작업 저장", Done() == "문서 업데이트" && n.Done[0].Done.Date == DateTime.Today && n.Done[0].Spans is [{ Text: "문서", Bold: true }, _]);
+        Check("제목 옆에 개수", (string?)Chip()?.Content == "완료 1");
+        Check1(0); Pump(80); Check1(0); Pump(800);
+        Check("바로 다시 누르면 취소", Shown() == "1샘플 정리,2체커 추가,3보고서 수정" && n.Tasks.All(t => t.Spans == null));
+        Check1(0); Check1(1); Pump(900);
+        Check("연달아 완료", Shown() == "1보고서 수정" && n.Done.Count == 3 && (string?)Chip()?.Content == "완료 3", Shown() + " / " + Done());
+        n.Done[1].Done = DateTime.Now.AddDays(-1); n.Done[2].Done = DateTime.Now.AddDays(-400);
+
+        // 펼치면 밀려나고 닫으면 올라온다
+        double height = w.Height, top = w.Top, row = Y(All<Grid>(w.TaskScroll).First(g => g.Tag is TaskItem)), schedule = Y(w.ScheduleScroll);
+        Click(w, "완료한 작업 보기"); Pump(200);
+        double rowOpen = Y(All<Grid>(w.TaskScroll).First(g => g.Tag is TaskItem)), scheduleOpen = Y(w.ScheduleScroll);
+        Check("펼치면 아래 내용이 밀려남", rowOpen > row + 100 && Math.Abs((rowOpen - row) - (scheduleOpen - schedule)) < 1, $"{row}>{rowOpen} {schedule}>{scheduleOpen}");
+        Check("메모도 길어져 잘리지 않음", w.Height >= height && w.TaskScroll.ScrollableHeight < 1 && w.ScheduleScroll.ScrollableHeight < 1, $"{height}>{w.Height}");
+        var texts = All<TextBlock>(w.TaskScroll).Select(t => t.Text).ToList();
+        Check("날짜별로 묶음", texts.Contains("오늘") && texts.Contains("어제") && texts.Any(t => t.StartsWith($"{DateTime.Today.AddDays(-400).Year}년")), string.Join("|", texts));
+        Shot(w, Path.Combine(output, "done-open.png"));
+        Click(w.TaskScroll, "완료한 작업 닫기"); Pump(200);
+        Check("닫으면 원래 크기와 자리로", w.Height == height && w.Top == top && Math.Abs(Y(w.ScheduleScroll) - schedule) < 1, $"{height} {w.Height}");
+        for (int i = 0; i < 5; i++) { w.Sections.ToggleDone(); Pump(30); w.Sections.ToggleDone(); Pump(30); }
+        Check("여러 번 여닫아도 크기 그대로", w.Height == height && w.Top == top, $"{w.Height}");
+        w.Sections.ToggleDone(); Pump(); w.SetChromeVisible(false); Pump(); w.SetChromeVisible(true); Pump(); w.Sections.ToggleDone(); Pump();
+        Check("펼친 채 다른 화면에 다녀와도 원래 크기", w.Height == height && w.Top == top, $"{w.Height}");
+        w.Sections.ToggleDone(); Pump(); double own = w.Height + 60; w.Height = own; Pump(); w.Sections.ToggleDone(); Pump();
+        Check("펼친 동안 직접 바꾼 크기는 유지", w.Height == own, $"{own} {w.Height}");
+        w.Height = height; Pump();
+
+        w.Width = 270; w.Sections.ToggleDone(); Pump(100);
+        Core.Settings.Theme = "Dark"; Core.ApplyTheme(); Shot(w, Path.Combine(output, "done-dark-narrow.png")); Core.Settings.Theme = "Light"; Core.ApplyTheme();
+        w.Width = 344;
+        Click(w, "할 일로 되돌리기", 2); Pump(100);
+        Check("되돌리면 맨 아래로", Shown() == "1보고서 수정,2문서 업데이트" && n.Done.Count == 2 && n.Tasks[1].Spans is [{ Bold: true }, _], Shown());
+        Click(w, "기록 지우기", 0); Pump(100);
+        Check("기록 하나 지우기", n.Done.Count == 1 && n.Tasks.Count == 2);
+
+        Core.Flush();
+        var s = new Store(dir); s.Load();
+        Check("완료 목록 저장", s.Data.Notes.First(x => x.Id == n.Id).Done is [{ Text: "샘플 정리" or "체커 추가" }]);
+        Check("완료한 작업도 검색됨", n.Matches(n.Done[0].Text) && !n.BodyText.Contains(n.Done[0].Text));
+        w.Close(); w = Core.OpenNote(n); Pump(200);
+        Check("다시 열면 접힌 채로", (string?)Chip()?.Content == "완료 1" && !All<TextBlock>(w.TaskScroll).Any(t => t.Text == "완료한 작업"));
+        w.Sections.ToggleDone(); Pump();
+        Click(w, "완료한 작업 모두 지우기"); Pump(100);
+        Check("모두 지우면 목록과 단추가 사라짐", n.Done.Count == 0 && Chip() == null && n.Tasks.Count == 2);
+        for (int i = 0; i < 12; i++) n.Done.Add(new DoneTask { Text = "지난 일 " + i, Done = DateTime.Now });
+        w.Sections.ToggleDone(); Pump(100);
+        Check("많이 쌓이면 목록 안에서 스크롤", All<ScrollViewer>(w.TaskScroll).Any(v => v.ScrollableHeight > 50 && v.ActualHeight <= 190));
+        w.Sections.ToggleDone(); Click(w, "작업 추가"); Pump(100);
+        int before = n.Done.Count; Check1(n.Tasks.Count - 1); Pump(700);
+        Check("내용이 빈 작업은 완료되지 않음", n.Done.Count == before);
+        Click(w, "작업 항목 전체 삭제"); Pump(100);
+        Check("전체 삭제하면 완료 기록도 삭제", n.Tasks == null && n.Done.Count == 0);
+        Core.DeleteNote(n, w);
+        Core.Settings.ConfirmDelete = true;
     }
 
     static void TestDrawing(string output)
@@ -919,8 +1011,9 @@ static class Program
                     case "startup": TestStartup(dir); break;           // Windows 시작 시 자동 실행
                     case "guide": GuideShots(output); break;           // 사용 가이드에 넣을 화면 만들기(테스트 아님)
                     case "rename": TestRename(output); break;          // 예전 이름에서 메모와 자동 실행 이어받기
+                    case "done": TestDone(output, dir); break;         // 작업 완료와 완료 목록
                     case "fold": TestFold(output, dir); break;         // 기능바에 맞춰 접고 펼치기
-                    default: Check("테스트 이름: " + group, false, "sections, images, drawing, blocks, toolbar, fold, range, hint, startup, rename 중 하나"); break;
+                    default: Check("테스트 이름: " + group, false, "sections, images, drawing, blocks, toolbar, fold, range, hint, startup, rename, done 중 하나"); break;
                 }
             SourceTracker.Stop();
             Console.WriteLine(_failed == 0 ? "모두 통과" : $"{_failed}개 실패");
@@ -1044,6 +1137,7 @@ static class Program
         TestHint();
         TestStartup(dir);
         TestRename(output);
+        TestDone(output, dir);
         // 목록에서 클릭하면 맨 앞으로
         Core.RefreshLists(); Pump();
         int Depth(Window x)
