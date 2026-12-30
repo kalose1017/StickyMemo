@@ -118,37 +118,3 @@
 ### 프로그램 지우기
 
 설정에서 자동 실행을 끄고 프로그램을 종료한 다음 프로그램 폴더를 지웁니다. 메모까지 지우려면 위의 저장 폴더도 지우세요.
-
-## 개발
-
-### 폴더
-
-| 폴더 | 내용 |
-|---|---|
-| `StickyMemo/App` | StickyMemo 소스 (C#, WPF, .NET 10) |
-| `StickyMemo/Tests` | 실제 창을 띄워 확인하는 테스트 |
-| `StickyMemo/Guide` | 사용 가이드 원본과 화면 이미지 |
-
-### 빌드
-
-.NET 10 SDK가 필요합니다.
-
-```powershell
-dotnet build StickyMemo/App
-```
-
-.NET을 설치하지 않은 PC에서도 실행되는 배포용 파일은 이렇게 만듭니다.
-
-```powershell
-dotnet publish StickyMemo/App -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o publish
-```
-
-### 테스트
-
-끝에 이름을 적으면 그 기능만 테스트합니다. 이름을 빼면 전체를 테스트합니다.
-
-```powershell
-dotnet run --project StickyMemo/Tests -- test-output range
-```
-
-이름: `sections` `images` `drawing` `blocks` `toolbar` `fold` `range` `hint` `startup` `rename`
