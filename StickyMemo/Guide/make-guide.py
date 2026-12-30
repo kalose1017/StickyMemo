@@ -68,7 +68,18 @@ P('단축키와 자주 묻는 질문','<p>단축키는 메모를 클릭한 상�
 <h3>프로그램 폴더를 옮겨도 되나요?</h3><p>네. 프로그램을 종료하고 옮긴 다음 새 위치에서 한 번 실행하세요. 자동 실행 위치도 그때 함께 바뀝니다.</p>
 <h3>예전 “플로팅 메모”를 쓰고 있었어요</h3><p>같은 프로그램이고 이름만 바뀌었습니다. 플로팅 메모를 종료한 다음 StickyMemo를 실행하면 쓰던 메모와 설정이 그대로 옮겨집니다. 확인한 뒤에 예전 프로그램 폴더를 지우세요.</p>
 <h3>프로그램을 지우려면 어떻게 하나요?</h3><p>설정에서 자동 실행을 끄고 프로그램을 종료한 다음 프로그램 폴더를 지우세요. 메모까지 모두 지우려면 위의 저장 폴더도 지웁니다.</p>''')
-css='''@page{size:A4;margin:0}*{box-sizing:border-box}body{margin:0;font-family:"Malgun Gothic",sans-serif;color:#22303f;font-size:10.5pt;line-height:1.65;word-break:keep-all;-webkit-print-color-adjust:exact}
+# 목차: 쪽 제목과 그 안의 소제목을 모아 표지 다음 쪽에 넣는다. 누르면 그 자리로 이동한다.
+import re
+toc=''
+for n,(t,b) in enumerate(pages[1:],1):
+    page=n+2; subs=[]
+    def mark(m):
+        subs.append((f'p{page}-{len(subs)+1}',m[2])); return f'<h2 id="{subs[-1][0]}"{m[1]}>{m[2]}</h2>'
+    pages[n]=(t,re.sub(r'<h2([^>]*)>(.*?)</h2>',mark,b))
+    toc+=f'<li><a class="main" href="#p{page}"><span>{t}</span><i></i><b>{page}</b></a>'+(f'<div>{"".join(f"<a href=#{i}>{x}</a>" for i,x in subs)}</div>' if subs else '')+'</li>'
+pages.insert(1,('목차','<p>제목을 누르면 그 자리로 이동합니다. 각 쪽 아래의 <em>목차로</em>를 누르면 여기로 돌아옵니다.</p><ul class="toc">'+toc+'</ul>'))
+css='''a{color:inherit;text-decoration:none}.toc{list-style:none;padding:0;margin:3mm 0 0}.toc li{margin:0 0 2.1mm}.toc .main{display:flex;align-items:baseline;gap:2mm;font-weight:700;font-size:11pt;color:#042C53}.toc i{flex:1;border-bottom:1px dotted #9fb3c6}.toc div{font-size:9.2pt;line-height:1.5}.toc div a{color:#185FA5;margin-right:4mm;white-space:nowrap}.foot a{color:#185FA5}
+@page{size:A4;margin:0}*{box-sizing:border-box}body{margin:0;font-family:"Malgun Gothic",sans-serif;color:#22303f;font-size:10.5pt;line-height:1.65;word-break:keep-all;-webkit-print-color-adjust:exact}
 .page{width:210mm;height:297mm;padding:19mm 18mm 16mm;position:relative;overflow:hidden;break-after:page}.page:last-child{break-after:auto}
 h1{font-size:34pt;line-height:1.2;margin:0;color:#042C53}.title{font-size:20pt;margin:0 0 6mm;color:#042C53;line-height:1.3}h2{font-size:13.5pt;margin:7mm 0 1.5mm;color:#185FA5}h3{font-size:11pt;margin:4.5mm 0 .5mm;color:#042C53}p{margin:0 0 2.5mm}ul,ol{margin:1mm 0 3mm;padding-left:5.5mm}li{margin-bottom:1.5mm}
 em{font-style:normal;font-weight:700;color:#185FA5}code{font-family:Consolas,"Malgun Gothic";background:#eef3f8;padding:0 1.2mm;border-radius:1mm}kbd{font-family:inherit;font-size:9.5pt;border:1px solid #b9c6d3;border-radius:1.2mm;padding:0 1.4mm;background:#f6f9fc;white-space:nowrap}
@@ -80,5 +91,5 @@ table{border-collapse:collapse}.legend td{vertical-align:top;padding:1.4mm 2mm 1
 .cmp{width:100%;font-size:9.5pt}.cmp td,.cmp th{border-bottom:1px solid #dbe4ec;padding:1.1mm 1.5mm;text-align:left}.cmp th{background:#E6F1FB;color:#042C53}.cmp td:first-child{font-weight:700;color:#042C53}.shots{display:grid;grid-template-columns:1fr 1fr;gap:6mm 8mm}.shots h3{margin-top:2mm}.keys{width:100%}.keys td{border-bottom:1px solid #dbe4ec;padding:1.4mm 1mm}.foot{position:absolute;left:18mm;right:18mm;bottom:8mm;font-size:8.5pt;color:#6b7988;display:flex;justify-content:space-between}'''
 h='<!DOCTYPE html><html lang="ko"><meta charset="utf-8"><title>StickyMemo 사용 가이드</title><style>'+css+'</style><body>'
 for i,(t,b) in enumerate(pages,1):
-    h+=f'<section class="page">{f"<h1 class=title>{t}</h1>" if t else ""}{b}'+(f'<div class="foot"><span>StickyMemo 사용 가이드</span><span>{i}</span></div>' if t else '')+'</section>'
+    h+=f'<section class="page" id="p{i}">{f"<h1 class=title>{t}</h1>" if t else ""}{b}'+(f'<div class="foot"><span>StickyMemo 사용 가이드</span>{"" if i==2 else "<a href=#p2>↑ 목차로</a>"}<span>{i}</span></div>' if t else '')+'</section>'
 io.open('Guide/guide.html','w',encoding='utf-8').write(h)
