@@ -500,6 +500,7 @@ class ImageLayer
             if (_image.Zone != BlockFlow.GapZones[^1] && (_layer._w.Note.Tasks != null || _layer._w.Note.Schedule != null || _layer._w.Note.Anniversaries != null))
                 Add("맨 아래에 놓기", () => _layer.MoveToZone(_image, BlockFlow.GapZones[^1]));
             if (_image.Zone != Free) Add("자유롭게 띄우기 (글과 겹침)", () => _layer.MoveToZone(_image, Free));
+            Add("이미지 복사", () => { if (Exporter.CopyImage(_image)) _layer._w.ShowToast("이미지를 복사했습니다."); });
             Add("다른 이름으로 저장...", () => NoteWindow.SaveImageAs(_image, _layer._w));
             Add("이미지 삭제", () => _layer._w.RemoveImage(_image));
             return menu;

@@ -107,6 +107,14 @@ public class SecureBox : FrameworkElement
                 place.Children.Add(new SecureBox(data));
     }
 
+    /// <summary>글자 크기가 바뀌었을 때 문서 안의 상자들을 맞춘다.</summary>
+    internal static void Refit(FlowDocument document)
+    {
+        for (var p = document.ContentStart; p != null; p = p.GetNextContextPosition(LogicalDirection.Forward))
+            if (p.GetPointerContext(LogicalDirection.Forward) == TextPointerContext.EmbeddedElement && p.Parent is InlineUIContainer c)
+                ((c.Child as SecureBox) ?? (c.Child as Grid)?.Children.OfType<SecureBox>().FirstOrDefault())?.FitWidth();
+    }
+
     InlineUIContainer? Owner => Parent as InlineUIContainer ?? (Parent as Grid)?.Parent as InlineUIContainer;
 
     static RichField Field(string hint, ContextMenu menu)
@@ -245,6 +253,7 @@ public class SecureBox : FrameworkElement
     {
         if (_host == null) return;
         _content.FontSize = _mask.FontSize = _host.FontSize; // 본문과 같은 크기
+        _frame.Height = Math.Max(26, 28 + (_host.FontSize - 14.5) * 1.4);
         double room = _host.ActualWidth - _host.Padding.Left - _host.Padding.Right - 20; // 글 양쪽 여백과 스크롤 막대
         for (DependencyObject? d = Owner; d is TextElement; d = LogicalTreeHelper.GetParent(d)) if (d is ListItem) room -= 22;
         MaxWidth = Math.Max(120, room);

@@ -35,7 +35,7 @@ public class ConfirmWindow : ToolWindow
     readonly CheckBox _dontAsk = new() { Content = "다시 묻지 않음", Margin = new Thickness(0, 14, 0, 16) };
     public bool DontAskAgain => _dontAsk.IsChecked == true;
 
-    public ConfirmWindow(string question = "이 메모를 삭제할까요?", string detail = "삭제한 메모는 되돌릴 수 없습니다.", bool offerDontAsk = true)
+    public ConfirmWindow(string question = "이 메모를 삭제할까요?", string detail = "30일 동안 휴지통에 보관됩니다.", bool offerDontAsk = true)
     {
         Title = "삭제 확인";
         if (!offerDontAsk) _dontAsk.Visibility = Visibility.Hidden;
@@ -240,7 +240,6 @@ public class CaptureWindow : Window
     Native.RECT _area;
 
     public BitmapSource? Result { get; private set; }
-    public IntPtr SourceWindow { get; private set; }
 
     public CaptureWindow()
     {
@@ -292,7 +291,6 @@ public class CaptureWindow : Window
         if (_start is not { } start) return;
         Track();
         ReleaseMouseCapture();
-        SourceWindow = WindowAt(start).Hwnd;
         int left = Math.Max(_area.Left, _screen.Left) - _screen.Left, top = Math.Max(_area.Top, _screen.Top) - _screen.Top;
         int right = Math.Min(_area.Right, _screen.Right) - _screen.Left, bottom = Math.Min(_area.Bottom, _screen.Bottom) - _screen.Top;
         if (right > left && bottom > top) Result = new CroppedBitmap(_shot, new Int32Rect(left, top, right - left, bottom - top));

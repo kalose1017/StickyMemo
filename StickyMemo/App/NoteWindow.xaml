@@ -32,13 +32,12 @@
         <Grid.RowDefinitions>
           <RowDefinition Height="*"/>
           <RowDefinition Height="Auto"/>
-          <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-      <!-- 내용이 넘쳐도 여기서 잘리고, 아래의 출처와 도구 막대는 밀려나지 않는다 -->
+      <!-- 내용이 넘쳐도 여기서 잘리고, 아래의 도구 막대는 밀려나지 않는다 -->
       <Grid x:Name="Body" ClipToBounds="True">
       <Grid x:Name="Root">
         <Grid.RowDefinitions>
-          <RowDefinition Height="46"/>
+          <RowDefinition x:Name="BarRow" Height="46"/>
           <RowDefinition Height="Auto"/>
           <RowDefinition Height="Auto"/>
           <RowDefinition Height="Auto"/>
@@ -73,6 +72,14 @@
             <StackPanel>
               <TextBlock Text="메모 색" Foreground="{DynamicResource SubFg}" FontSize="12" Margin="6,2,0,4"/>
               <UniformGrid x:Name="Palette" Rows="1" Margin="0,0,0,6"/>
+              <TextBlock Text="글자 크기" Foreground="{DynamicResource SubFg}" FontSize="12" Margin="6,2,0,4"/>
+              <DockPanel Margin="4,0,4,8">
+                <Button Style="{StaticResource BoxButton}" Content="가−" ToolTip="작게 (Ctrl+-)" MinWidth="0" Width="42" Height="30" Padding="0" Click="Smaller_Click"/>
+                <Button DockPanel.Dock="Right" Style="{StaticResource BoxButton}" Content="기본" ToolTip="기본 크기 (Ctrl+0)" MinWidth="0" Width="46" Height="30" Padding="0" Margin="6,0,0,0" Click="NormalSize_Click"/>
+                <Button DockPanel.Dock="Right" Style="{StaticResource BoxButton}" Content="가+" ToolTip="크게 (Ctrl++)" MinWidth="0" Width="42" Height="30" Padding="0" Click="Bigger_Click"/>
+                <TextBlock x:Name="ScaleText" Foreground="{DynamicResource Fg}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </DockPanel>
+              <Button Style="{StaticResource MenuButton}" Content="내보내기" Click="Export_Click"/>
               <Button Style="{StaticResource MenuButton}" Content="메모 목록 (Ctrl+H)" Click="List_Click"/>
               <Button Style="{StaticResource MenuButton}" Content="메모 삭제 (Ctrl+D)" Click="Delete_Click"/>
             </StackPanel>
@@ -133,13 +140,13 @@
       </Grid>
       </Grid>
 
-        <DockPanel Grid.Row="1" x:Name="SourceRow" Margin="16,2,10,10" Visibility="Collapsed">
-          <Button DockPanel.Dock="Right" Style="{StaticResource BarTool}" Width="20" Height="20" FontSize="9" Content="&#xE711;" ToolTip="출처 지우기" Click="ClearSource_Click"/>
-          <TextBlock Text="&#xE71B;" FontFamily="{StaticResource Icons}" FontSize="11" Foreground="{DynamicResource NoteSub}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-          <TextBlock x:Name="SourceText" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" MouseLeftButtonUp="Source_Click"/>
-        </DockPanel>
+        <!-- 복사와 저장을 마쳤을 때 잠깐 나타나는 알림 -->
+        <Border x:Name="Toast" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="12,0,12,8" Padding="12,7" CornerRadius="12" Background="{DynamicResource NotePill}"
+                Visibility="Collapsed" MouseLeftButtonUp="Toast_Click">
+          <TextBlock x:Name="ToastText" Foreground="{DynamicResource NotePillFg}" FontSize="12.5" TextWrapping="Wrap" TextAlignment="Center"/>
+        </Border>
 
-        <Border Grid.Row="2" x:Name="Toolbar" Background="{DynamicResource NotePill}" CornerRadius="18" Padding="8,4" Margin="8,4,8,10" MaxWidth="290">
+        <Border Grid.Row="1" x:Name="Toolbar" Background="{DynamicResource NotePill}" CornerRadius="18" Padding="8,4" Margin="8,4,8,10" MaxWidth="290">
           <StackPanel>
             <UniformGrid Rows="1">
               <ToggleButton x:Name="BoldButton" Style="{StaticResource Tool}" Content="&#xE8DD;" ToolTip="굵게 (Ctrl+B)" Click="Bold_Click"/>

@@ -85,6 +85,17 @@
           </Grid>
         </DockPanel>
 
+        <DockPanel x:Name="TrashPage" Grid.Row="1" Margin="16,2,8,0" Visibility="Collapsed">
+          <DockPanel DockPanel.Dock="Top" Margin="2,0,8,10" LastChildFill="False">
+            <TextBlock Text="30일이 지나면 완전히 지워집니다." Foreground="{DynamicResource NoteSub}" FontSize="12" VerticalAlignment="Center"/>
+            <Button x:Name="EmptyButton" DockPanel.Dock="Right" Style="{StaticResource BoxButton}" Content="비우기" MinWidth="0" Height="28" Click="Empty_Click"/>
+          </DockPanel>
+          <Grid>
+            <TextBlock x:Name="TrashEmpty" Text="휴지통이 비어 있습니다." Foreground="{DynamicResource NoteSub}" HorizontalAlignment="Center" Margin="0,40,0,0"/>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False"><StackPanel x:Name="TrashItems"/></ScrollViewer>
+          </Grid>
+        </DockPanel>
+
         <ScrollViewer x:Name="SettingsPage" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
           <StackPanel Margin="20,0,20,12">
             <TextBlock Text="새 메모 기본 색" Style="{StaticResource Head}" Margin="0,8,0,6"/>
@@ -99,9 +110,13 @@
             <TextBlock Text="일반" Style="{StaticResource Head}"/>
             <CheckBox x:Name="ConfirmBox" Content="삭제하기 전에 확인" Click="Setting_Click"/>
             <CheckBox x:Name="StartupBox" Content="Windows 시작 시 자동 실행" Click="Startup_Click"/>
-            <CheckBox x:Name="SourceBox" Content="메모의 출처(웹 페이지, 캡처한 창) 기록" Click="Setting_Click"/>
             <TextBlock Text="데이터" Style="{StaticResource Head}"/>
             <TextBlock Text="메모는 이 PC에만 저장됩니다." Foreground="{DynamicResource NoteSub}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+            <StackPanel Orientation="Horizontal">
+              <Button Style="{StaticResource BoxButton}" Content="백업하기" Click="Backup_Click"/>
+              <Button Style="{StaticResource BoxButton}" Content="가져오기" Margin="8,0,0,0" Click="Restore_Click"/>
+            </StackPanel>
+            <TextBlock x:Name="LastBackupText" Foreground="{DynamicResource NoteSub}" FontSize="12" Margin="0,5,0,10"/>
             <Button Style="{StaticResource BoxButton}" Content="저장 폴더 열기" HorizontalAlignment="Left" Click="Folder_Click"/>
             <Button Style="{StaticResource BoxButton}" Content="앱 종료 (열린 메모 유지)" HorizontalAlignment="Left" Margin="0,8,0,0" Click="Exit_Click"/>
           </StackPanel>
@@ -111,6 +126,7 @@
           <StackPanel Orientation="Horizontal">
             <Button x:Name="NewButton" Style="{StaticResource Tool}" Content="&#xE710;" ToolTip="새 메모 (Ctrl+N)" Click="New_Click"/>
             <ToggleButton x:Name="DockButton" Style="{StaticResource Tool}" Content="&#xE90D;" ToolTip="화면 오른쪽에 고정" Click="Dock_Click"/>
+            <Button Style="{StaticResource Tool}" Content="&#xE74D;" ToolTip="휴지통" Click="Trash_Click"/>
             <Button Style="{StaticResource Tool}" Content="&#xE713;" ToolTip="설정" Click="Settings_Click"/>
           </StackPanel>
         </Border>

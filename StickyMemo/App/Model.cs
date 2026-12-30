@@ -141,13 +141,6 @@ public class Anniversary : RichLine
     }
 }
 
-public class SourceInfo
-{
-    public string Title { get; set; } = "";
-    public string App { get; set; } = "";
-    public string? Url { get; set; }
-}
-
 public class Note
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
@@ -160,11 +153,12 @@ public class Note
     public bool TwoRowToolbar { get; set; } // 기능바가 한 줄이던 1.2까지의 메모는 false. 처음 열 때 한 번 늘린다.
     public bool IsOpen { get; set; }
     public bool AlwaysOnTop { get; set; }
+    public int FontScale { get; set; } = 100;            // 글자 크기(%)
+    public DateTime? Deleted { get; set; }               // 휴지통에 넣은 때
     public DateTime Created { get; set; } = DateTime.Now;
     public DateTime Modified { get; set; } = DateTime.Now;
     public List<Para> Body { get; set; } = new();
     public List<NoteImage> Images { get; set; } = new();
-    public SourceInfo? Source { get; set; }
     public List<TaskItem>? Tasks { get; set; }           // null이면 업무표를 넣지 않은 메모
     public List<DoneTask> Done { get; set; } = new();    // 완료한 업무. 최근에 끝낸 것이 앞에 온다.
     public List<ScheduleYear>? Schedule { get; set; }    // null이면 일정표를 넣지 않은 메모
@@ -218,8 +212,7 @@ public class Note
 
     public bool Matches(string query) =>
         query.Split(' ', StringSplitOptions.RemoveEmptyEntries).All(word =>
-            Has(PlainText, word) || Done.Any(d => Has(d.Text, word)) || Images.Any(i => Has(i.Description, word)) ||
-            Has(Source?.Title, word) || Has(Source?.Url, word));
+            Has(PlainText, word) || Done.Any(d => Has(d.Text, word)) || Images.Any(i => Has(i.Description, word)));
 
     static bool Has(string? text, string word) =>
         text != null && text.Contains(word, StringComparison.CurrentCultureIgnoreCase);
@@ -229,9 +222,9 @@ public class Settings
 {
     public string Theme { get; set; } = "System"; // System, Light, Dark
     public bool ConfirmDelete { get; set; } = true;
-    public bool CaptureSource { get; set; } = true;
     public bool StartupApplied { get; set; }      // 자동 실행을 기본으로 한 번 켰는지. 그 뒤에는 사용자의 선택을 따른다.
     public string DefaultColor { get; set; } = StickyMemo.Theme.Default;
+    public DateTime? LastBackup { get; set; }
     public bool ListOpen { get; set; }
     public bool ListDocked { get; set; }
     public double ListLeft { get; set; } = double.NaN;
@@ -244,12 +237,32 @@ public class StoreData
 {
     public Settings Settings { get; set; } = new();
     public List<Note> Notes { get; set; } = new();
+    public List<Note> Trash { get; set; } = new(); // 최근에 지운 메모가 앞에 온다.
+
+    /// <summary>밖에서 가져온 파일에 빠지거나 비어 있는 값이 있어도 열 수 있게 한다.</summary>
+    public void Repair()
+    {
+        Settings ??= new();
+        Notes = (Notes ?? new()).Where(n => n != null).ToList();
+        Trash = (Trash ?? new()).Where(n => n != null).ToList();
+        foreach (var n in Notes.Concat(Trash))
+        {
+            n.Id = string.IsNullOrEmpty(n.Id) ? Guid.NewGuid().ToString("N") : n.Id;
+            n.Title ??= "";
+            n.Color = Theme.Find(n.Color).Key;
+            n.Body = (n.Body ?? new()).Where(p => p != null).ToList();
+            foreach (var p in n.Body) p.Spans = (p.Spans ?? new()).Where(s => s != null).ToList();
+            foreach (var s in n.Body.SelectMany(p => p.Spans)) { s.Text ??= ""; if (s.Secure != null) { s.Secure.Label ??= ""; s.Secure.Cipher ??= ""; } }
+            n.Images = (n.Images ?? new()).Where(i => i?.File != null).ToList();
+            n.Done ??= new();
+        }
+    }
 }
 
 /// <summary>메모를 로컬 JSON 파일에 저장한다. 네트워크는 사용하지 않는다.</summary>
 public class Store
 {
-    static readonly JsonSerializerOptions Json = new()
+    internal static readonly JsonSerializerOptions Json = new()
     {
         WriteIndented = true,
         NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
@@ -261,6 +274,17 @@ public class Store
     string FilePath => Path.Combine(Dir, "notes.json");
     string BackupPath => Path.Combine(Dir, "notes.bak.json");
     public StoreData Data { get; private set; } = new();
+
+    internal static StoreData Clone(StoreData data) => JsonSerializer.Deserialize<StoreData>(JsonSerializer.Serialize(data, Json), Json)!;
+
+    /// <summary>내용을 통째로 바꿔 저장한다. 저장하지 못하면 원래대로 둔다.</summary>
+    internal void Replace(StoreData data)
+    {
+        var old = Data;
+        Data = data;
+        try { Save(); }
+        catch { Data = old; throw; }
+    }
 
     public Store(string dir)
     {

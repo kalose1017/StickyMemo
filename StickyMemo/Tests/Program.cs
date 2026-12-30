@@ -338,8 +338,7 @@ static class Program
         Click(w, "업무표 넣기"); Pump();
         for (int i = 0; i < 6; i++) Click(w, "업무 추가");
         Click(w, "일정표 넣기"); Pump(); Click(w, "일정 추가"); Pump(80);
-        w.SetSource(new SourceInfo { App = "chrome", Title = "예제 페이지", Url = "https://example.com/" });
-        Sizes("모든 항목과 출처");
+        Sizes("모든 항목");
         w.Width = 270; w.Height = 260; Pump(60);
         Shot(w, Path.Combine(output, "toolbar-all.png"));
         Core.Settings.ConfirmDelete = false;
@@ -634,6 +633,7 @@ static class Program
             using var s = File.Create(Path.Combine(output, name + ".png")); enc.Save(s);
         }
         void Window(Window w, string name) => Snap((FrameworkElement)w.Content, name);
+        void ShowCard(Window x, string name) { var card = (Border)x.Content; card.Margin = new Thickness(0); card.Effect = null; x.Show(); Pump(200); Snap(card, name); x.Close(); Pump(50); }
         NoteWindow New(string title, string text, string color = "Ocean", double height = 364)
         {
             var w = Core.NewNote(null);
@@ -700,7 +700,8 @@ static class Program
         Put("sample").Toggle();
         z.Editor.Document.Blocks.Add(new Paragraph(new Run("관리실 번호는 냉장고 메모 참고")));
         NoSelection(z); z.Editor.Focus(); Pump(100); Window(z, "secure");
-        Core.Settings.ConfirmDelete = false; Core.DeleteNote(z.Note, z); Core.Settings.ConfirmDelete = true;
+        Core.Settings.ConfirmDelete = false; ShowCard(new ExportWindow(z), "export");
+        Core.DeleteNote(z.Note, z); ToastWindow.Current?.Close(); Core.Purge(Core.Trash); Core.Settings.ConfirmDelete = true;
 
         // 업무표
         var t = New("업무표", "", height: 300);
@@ -757,15 +758,37 @@ static class Program
             var x = New(name, "", key, 200); x.Width = 290; Tasks(x, "업무표 예시"); x.Height = 228; Pump(); Window(x, "color-" + key); small.Add(x);
         }
         Core.Settings.Theme = "Dark"; Core.ApplyTheme(); Window(c, "dark"); Core.Settings.Theme = "Light"; Core.ApplyTheme();
-        Core.Settings.ConfirmDelete = false; foreach (var x in small) Core.DeleteNote(x.Note, x); Core.Settings.ConfirmDelete = true;
+
+        // 글자 크기
+        var big = New("장보기", "우유, 계란, 식빵", height: 200); Tasks(big, "마트 들르기", "택배 보내기");
+        Window(big, "size-100"); big.SetScale(150); Pump(200); NoSelection(big); Window(big, "size-150");
+        big.Close(); Core.Notes.Remove(big.Note);
+
+        // 트레이 메뉴
+        var tray = TrayIcon.BuildMenu(); tray.PlacementTarget = c; tray.IsOpen = true; Pump(300);
+        Snap((FrameworkElement)VisualTreeHelper.GetChild(tray, 0), "tray"); tray.IsOpen = false;
+        Core.Settings.ConfirmDelete = false; foreach (var x in small) Core.DeleteNote(x.Note, x); ToastWindow.Current?.Close(); Core.Purge(Core.Trash); Core.Settings.ConfirmDelete = true;
 
         // 목록과 설정
         t.SetColor("Mint"); c.SetColor("Lavender"); g.SetColor("Coral"); f.SetColor("Rose"); a.SetColor("Mono");
         Core.List.Height = 560; Pump(300);
         Core.List.Items.SelectedIndex = -1;
         Window(Core.List, "list");
-        Core.List.Height = 624; Core.List.ShowSettings(true); Pump(); Core.List.StartupBox.IsChecked = true; Core.List.SourceBox.IsChecked = true;
+        Core.List.Height = 624; Core.List.ShowSettings(true); Pump(); Core.List.StartupBox.IsChecked = true;
         Window(Core.List, "settings");
+
+        // 휴지통
+        foreach (var (title, text, color, days) in new[] { ("지난달 장보기", "우유, 식빵", "Rose", 18), ("회의 준비", "발표 자료 확인", "Ocean", 0) })
+            Core.Trash.Insert(0, new Note { Title = title, Color = color, TwoRowToolbar = true, Deleted = DateTime.Now.AddDays(-days), Body = { new() { Spans = { new Span { Text = text } } } } });
+        Core.List.Height = 440; Core.List.ShowTrash(); Window(Core.List, "trash");
+
+        // 백업과 가져오기
+        Core.Notes.Add(new Note { Title = "집 정보", TwoRowToolbar = true, Body = { new() { Spans = { new Span { Secure = new SecureText { Cipher = SecureBox.Protect("sample") } } } } } });
+        ShowCard(new BackupWindow(), "backup");
+        var path = Path.Combine(output, "guide-backup.json");
+        WaitFor(Backup.WriteAsync(path, "12345678"));
+        var read = Backup.ReadAsync(path); WaitFor(read); File.Delete(path);
+        ShowCard(new RestoreWindow($"StickyMemo_백업_{DateTime.Today:yyyy-MM-dd}.json", read.Result), "restore");
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] keys);
@@ -838,6 +861,393 @@ static class Program
         Check("완료 목록에도 나눈 줄 그대로", n.Done[0].Text.Split('\n').Length == 3);
         w.Sections.ToggleDone(); Shot(w, Path.Combine(output, "lines-done.png"));
         Core.DeleteNote(n, w);
+        Core.Settings.ConfirmDelete = true;
+    }
+
+    static void WaitFor(Task t) { var until = DateTime.Now.AddSeconds(30); while (!t.IsCompleted && DateTime.Now < until) Pump(30); t.GetAwaiter().GetResult(); }
+
+    static NoteImage TestPicture()
+    {
+        var v = new DrawingVisual();
+        using (var dc = v.RenderOpen()) dc.DrawRectangle(Brushes.SteelBlue, null, new Rect(0, 0, 120, 60));
+        var b = new RenderTargetBitmap(120, 60, 96, 96, PixelFormats.Pbgra32); b.Render(v);
+        return Core.ImportImage(b);
+    }
+
+    static void TestTrash(string output)
+    {
+        Core.Settings.ConfirmDelete = false;
+        var picture = TestPicture(); var file = Core.Store.ImagePath(picture);
+        var note = new Note { Title = "회의 준비", TwoRowToolbar = true, Images = { picture }, Body = { new() { Spans = { new Span { Text = "발표 자료" } } } } };
+        Core.Notes.Add(note);
+        var w = Core.OpenNote(note); Pump(200);
+        w.Editor.AppendText(" 확인");
+        int notes = Core.Notes.Count;
+        Core.DeleteNote(note, w); Pump(150);
+        Check("삭제하면 휴지통으로 가고 이미지는 남음", Core.Notes.Count == notes - 1 && Core.Trash.FirstOrDefault() == note && File.Exists(file) && note.Deleted != null);
+        Check("지우기 직전에 쓴 글도 남음", note.PlainText.Contains("발표 자료 확인"), note.PlainText);
+        Check("되돌리기 알림", ToastWindow.Current is { IsVisible: true, Act: not null });
+        Shot(ToastWindow.Current!, Path.Combine(output, "trash-toast.png"));
+        ToastWindow.Current!.Act!.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); Pump(200);
+        Check("되돌리면 다시 열림", Core.Trash.Count == 0 && Core.Notes.Contains(note) && Core.Windows.ContainsKey(note.Id) && note.Deleted == null);
+        Core.DeleteNote(note, Core.Windows[note.Id]);
+        var second = new Note { Title = "장보기", Color = "Mint", TwoRowToolbar = true }; Core.Notes.Add(second);
+        Core.DeleteNote(second, Core.List!); Pump(2300); bool shown = ToastWindow.Current != null; Pump(1200);
+        Check("되돌리기 알림은 3초 뒤 사라짐", shown && ToastWindow.Current == null);
+        second.Deleted = DateTime.Now.AddDays(-18);
+        var blank = Core.NewNote(null); Core.DeleteNote(blank.Note, blank);
+        Check("빈 메모는 휴지통에 안 남음", Core.Trash.Count == 2);
+        Core.Flush();
+        var again = new Store(Core.Store.Dir); again.Load();
+        Check("휴지통이 저장됨", again.Data.Trash.Count == 2 && again.Data.Trash[0].Deleted != null);
+
+        Core.List!.ShowTrash(); Pump(200);
+        Check("휴지통 화면", Core.List.TrashItems.Children.Count == 2 && Core.List.PageTitle.Text == "휴지통" && All<TextBlock>(Core.List).Any(t => t.Text == "12일 남음") && All<TextBlock>(Core.List).Any(t => t.Text == "30일 남음"));
+        Shot(Core.List, Path.Combine(output, "trash-page.png"));
+        All<Button>(Core.List).Last(b => b.IsVisible && b.Content as string == "되살리기").RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); Pump(200);
+        Check("되살리기", Core.Notes.Contains(note) && Core.Trash.Count == 1 && Core.List.TrashItems.Children.Count == 1);
+
+        // 30일이 지나면 완전히 지워진다
+        Core.DeleteNote(note, Core.List); note.Deleted = DateTime.Now.AddDays(-29); Core.Flush();
+        var real = Core.Today;
+        void Purge() => typeof(Core).GetMethod("PurgeTrash", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.Invoke(null, null);
+        Purge(); Check("29일째에는 남아 있음", Core.Trash.Contains(note) && Core.DaysLeft(note) == 1);
+        Core.Today = () => DateTime.Today.AddDays(1); Purge(); Core.Today = real;
+        Check("30일이 지나면 이미지까지 삭제", !Core.Trash.Contains(note) && !File.Exists(file) && Core.Trash.Count == 1);
+        Core.Purge(Core.Trash); Pump(100);
+        Check("비우면 안내 문구", Core.List.TrashEmpty.IsVisible && !Core.List.EmptyButton.IsVisible);
+        Core.List.ShowSettings(false); ToastWindow.Current?.Close();
+        Core.Settings.ConfirmDelete = true;
+    }
+
+    static void TestBackup(string output, string dir)
+    {
+        Core.Settings.ConfirmDelete = false;
+        const string Secret = "sample-1234", Pin = "482915";
+        foreach (var n in Core.Notes.ToList()) { if (Core.Windows.TryGetValue(n.Id, out var open)) open.Close(); Core.Notes.Remove(n); }
+        Core.Purge(Core.Trash);
+        var picture = TestPicture(); var gone = TestPicture();
+        var note = new Note
+        {
+            Title = "여행 준비", TwoRowToolbar = true, FontScale = 120, Color = "Coral", Images = { picture },
+            Body = { new() { Level = 1, Spans = { new Span { Text = "여권 ", Bold = true }, new Span { Secure = new SecureText { Cipher = SecureBox.Protect(new List<Span> { new() { Text = Secret, Bold = true } }) } } } } },
+            Tasks = new() { new() { Text = "예약" } }, Done = { new() { Text = "환전", Done = new DateTime(2026, 12, 1) } },
+            Schedule = new() { new() { Year = 2027, Items = { new() { Month = 1, Day = 2, Text = "출발" } } } }, Anniversaries = new() { new() { Month = 5, Day = 8, Text = "어버이날" } },
+        };
+        var trashed = new Note { Title = "버린 메모", TwoRowToolbar = true, Images = { gone }, Deleted = DateTime.Now };
+        Core.Notes.Add(note); Core.Trash.Add(trashed); Core.Settings.DefaultColor = "Coral";
+        Core.OpenNote(note); Pump(150); Core.NotifyChanged(); Core.Flush();
+        string Bytes(NoteImage i) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(Core.Store.ImagePath(i))));
+        string pictureHash = Bytes(picture), goneHash = Bytes(gone);
+        var path = Path.Combine(output, "backup.json");
+
+        // 비밀번호 규칙
+        Check("비밀번호는 숫자 4~30자리", Backup.PasswordError("123") != null && Backup.PasswordError("1234") == null && Backup.PasswordError(new string('1', 30)) == null
+            && Backup.PasswordError(new string('1', 31)) != null && Backup.PasswordError("12a4") != null && Backup.PasswordError("１２３４") != null && Backup.PasswordError("") != null);
+        Core.List!.ShowSettings(true); Pump(100);
+        var b = new BackupWindow { Owner = Core.List }; b.Show(); Pump(200);
+        void TypeIn(System.Windows.Controls.PasswordBox box, string text)
+        {
+            box.Focus();
+            foreach (var c in text) InputManager.Current.ProcessInput(new TextCompositionEventArgs(Keyboard.PrimaryDevice, new TextComposition(InputManager.Current, box, c.ToString())) { RoutedEvent = TextCompositionManager.PreviewTextInputEvent });
+            Pump(50);
+        }
+        TypeIn(b.First, "a"); TypeIn(b.First, "가");
+        Check("글자는 입력되지 않고 알려 줌", b.First.Password == "" && b.Message.Text.StartsWith("숫자만"), b.First.Password + "/" + b.Message.Text);
+        Check("30자리까지만 입력", b.First.MaxLength == 30 && b.Second.MaxLength == 30);
+        b.First.Password = "123"; b.Second.Password = "123"; Check("짧으면 막음", !b.Check() && b.Message.Text.Contains("4~30"));
+        b.First.Password = Pin; b.Second.Password = "482916"; Check("서로 다르면 막음", !b.Check() && b.Message.Text.Contains("다릅니다"));
+        Shot(b, Path.Combine(output, "backup-window.png"));
+        b.Second.Password = Pin;
+        Check("맞으면 통과", b.Check());
+        WaitFor(b.SaveToAsync(path)); Pump(150);
+        Check("백업 뒤 창이 닫히고 날짜가 남음", !b.IsVisible && Core.Settings.LastBackup?.Date == DateTime.Today && Core.List.LastBackupText.Text.StartsWith("마지막 백업"));
+        Shot(Core.List, Path.Combine(output, "backup-settings.png")); Core.List.ShowSettings(false);
+
+        var raw = File.ReadAllText(path);
+        Check("JSON 파일 하나에 전부", System.Text.Json.JsonDocument.Parse(raw).RootElement.GetProperty("Images").EnumerateObject().Count() == 2 && raw.Contains("여행 준비") && raw.Contains("버린 메모") && raw.Contains("환전"));
+        Check("비밀번호와 보안 상자 내용은 없음", !raw.Contains(Pin) && !raw.Contains(Secret) && !raw.Contains(((Span)note.Body[0].Spans[1]).Secure!.Cipher));
+
+        // 내용을 바꾸고 하나를 더한 뒤 전부 바꾸기
+        var before = System.Text.Json.JsonSerializer.Serialize(Store.Clone(Core.Store.Data).Notes[0].Tasks);
+        note.Title = "바뀐 제목"; note.Tasks!.Clear();
+        var other = new Note { Title = "새로 쓴 메모", TwoRowToolbar = true }; Core.Notes.Add(other);
+        Core.Settings.DefaultColor = "Mint"; Core.NotifyChanged(); Core.Flush();
+        BackupFile file = null!; var reading = Backup.ReadAsync(path); WaitFor(reading); file = reading.Result;
+        var x = new RestoreWindow("backup.json", file) { Owner = Core.List }; x.Show(); Pump(200);
+        Shot(x, Path.Combine(output, "restore-window.png"));
+        x.Password.Password = "0000"; WaitFor(x.ApplyAsync());
+        Check("비밀번호가 틀리면 그대로", x.IsVisible && x.Message.Text.Contains("맞지 않습니다") && Core.Notes.Count == 2 && Core.Notes[0].Title == "바뀐 제목");
+        x.Password.Password = Pin; WaitFor(x.ApplyAsync()); Pump(300);
+        var got = Core.Notes[0];
+        Check("전부 바꾸기", !x.IsVisible && Core.Notes.Count == 1 && got.Title == "여행 준비" && got.FontScale == 120 && got.Color == "Coral" && System.Text.Json.JsonSerializer.Serialize(got.Tasks) == before
+            && got.Done[0].Text == "환전" && got.Schedule![0].Items[0].Text == "출발" && got.Anniversaries![0].Text == "어버이날" && got.Body[0].Level == 1 && got.Body[0].Spans[0].Bold && Core.Settings.DefaultColor == "Coral");
+        Check("휴지통도 돌아옴", Core.Trash.Count == 1 && Core.Trash[0].Title == "버린 메모" && Core.Trash[0].Deleted != null);
+        Check("이미지가 똑같이 돌아옴", Bytes(got.Images[0]) == pictureHash && Bytes(Core.Trash[0].Images[0]) == goneHash && Directory.GetFiles(Core.Store.ImageDir).Length == 2, $"{Directory.GetFiles(Core.Store.ImageDir).Length}");
+        Check("보안 상자가 서식까지 열림", SecureBox.Decrypt(got.Body[0].Spans[1].Secure!.Cipher) is [{ Text: Secret, Bold: true }]);
+        Check("열려 있던 메모는 다시 열림", Core.Windows.Count == 1 && Core.Windows.ContainsKey(got.Id));
+        Core.Flush(); var saved = new Store(Core.Store.Dir); saved.Load();
+        Check("파일에도 저장됨", saved.Data.Notes.Count == 1 && saved.Data.Notes[0].Title == "여행 준비");
+
+        // 가져오기 직전 상태가 자동으로 남고, 그것으로 되돌릴 수 있다
+        var safety = Directory.GetFiles(Backup.SafetyDir(Core.Store));
+        Check("직전 상태를 자동 백업", safety.Length == 1 && !File.ReadAllText(safety[0]).Contains(Secret), $"{safety.Length}");
+        reading = Backup.ReadAsync(safety[0]); WaitFor(reading);
+        WaitFor(Backup.ApplyAsync(reading.Result, null, true)); Pump(200);
+        Check("자동 백업으로 되돌리기", Core.Notes.Count == 2 && Core.Notes.Any(n => n.Title == "새로 쓴 메모") && Core.Notes[0].Title == "바뀐 제목" && SecureBox.Decrypt(Core.Notes[0].Body[0].Spans[1].Secure!.Cipher) is [{ Text: Secret }]);
+
+        // 합치기: 있는 메모는 그대로, 없는 메모만
+        var mine = Core.Notes.First(n => n.Title == "바뀐 제목");
+        var merge = Backup.ApplyAsync(file, Pin, false); WaitFor(merge);
+        Check("같은 메모는 더하지 않음", merge.Result == 0 && Core.Notes.Count == 2 && mine.Title == "바뀐 제목" && Core.Trash.Count == 1);
+        Core.DeleteNote(mine, Core.List); Core.Purge(new[] { mine });
+        merge = Backup.ApplyAsync(file, null, false); WaitFor(merge); Pump(100);
+        var added = Core.Notes.FirstOrDefault(n => n.Title == "여행 준비");
+        Check("없는 메모만 더함, 비밀번호가 없으면 빈 상자", merge.Result == 1 && Core.Notes.Count == 2 && added is { IsOpen: false } && added.Body[0].Spans[1].Secure!.Cipher == "" && added.Images.Count == 1);
+        Core.DeleteNote(added!, Core.List);
+        merge = Backup.ApplyAsync(file, Pin, false); WaitFor(merge);
+        Check("휴지통에 있던 메모도 하나로 돌아옴", merge.Result == 1 && Core.Notes.Count(n => n.Id == note.Id) == 1 && Core.Trash.All(n => n.Id != note.Id));
+
+        // 잘못된 파일
+        string Fails(string text) { var p = Path.Combine(output, "bad.json"); File.WriteAllText(p, text); try { WaitFor(Backup.ReadAsync(p)); return ""; } catch (InvalidDataException e) { return e.Message; } }
+        Check("백업이 아닌 파일은 거절", Fails("{ 손상").Contains("아니거나") && Fails("{\"Notes\":[]}").Contains("아니거나") && Fails("[]").Contains("아니거나") && Fails("{\"Format\":\"StickyMemo.Backup\",\"Version\":9}").Contains("업데이트"));
+        for (int i = 0; i < 4; i++) WaitFor(Backup.ApplyAsync(file, null, false));
+        Check("자동 백업은 다섯 개까지", Directory.GetFiles(Backup.SafetyDir(Core.Store)).Length == 5);
+        foreach (var n in Core.Notes.ToList()) Core.DeleteNote(n, Core.List);
+        Core.Purge(Core.Trash); Core.Settings.DefaultColor = "Ocean"; Core.ApplyTheme();
+        ToastWindow.Current?.Close(); Core.Settings.ConfirmDelete = true;
+    }
+
+    static void TestTray(string output)
+    {
+        string[] Items() => TrayIcon.BuildMenu().Items.OfType<MenuItem>().Select(m => m.Header as string).Where(h => h != null).ToArray()!;
+        void Do(string name) { TrayIcon.BuildMenu().Items.OfType<MenuItem>().First(m => m.Header as string == name).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Pump(200); }
+        foreach (var w in Core.Windows.Values.ToList()) w.Close();
+        Check("열린 메모가 없을 때의 메뉴", Items().SequenceEqual(new[] { "새 메모", "메모 목록", "설정", "종료" }), string.Join(",", Items()));
+        Do("새 메모"); var a = Core.Windows.Values.Single(); a.Editor.AppendText("하나");
+        var b = Core.NewNote(a); b.Editor.AppendText("둘"); Pump(150);
+        Check("메뉴", Items().SequenceEqual(new[] { "새 메모", "메모 목록", "모든 메모 앞으로", "모든 메모 숨기기", "설정", "종료" }), string.Join(",", Items()));
+        double top = a.Top, height = a.Note.Height;
+        Do("모든 메모 숨기기");
+        Check("숨기기", !a.IsVisible && !b.IsVisible && a.Note.IsOpen && b.Note.IsOpen && !Items().Contains("모든 메모 숨기기"));
+        Core.OpenNote(a.Note); Pump(100);
+        Check("숨긴 메모를 목록에서 열면 보임", a.IsVisible && !b.IsVisible);
+        Do("모든 메모 앞으로"); Pump(200);
+        Check("앞으로", a.IsVisible && b.IsVisible && a.Note.Height == height && a.Top == top, $"{a.Note.Height} {height} {a.Top} {top}");
+        Do("설정"); Check("설정 열기", Core.List!.SettingsPage.IsVisible); Core.List.ShowSettings(false);
+        using (var tray = new TrayIcon()) { Pump(300); Check("아이콘 등록", tray.Added); }
+        var menu = TrayIcon.BuildMenu(); menu.PlacementTarget = a; menu.IsOpen = true; Pump(200);
+        var popup = (FrameworkElement)PresentationSource.FromVisual(menu)!.RootVisual;
+        var shot = new RenderTargetBitmap((int)popup.ActualWidth, (int)popup.ActualHeight, 96, 96, PixelFormats.Pbgra32); shot.Render(popup);
+        using (var f = File.Create(Path.Combine(output, "tray-menu.png"))) { var e = new PngBitmapEncoder(); e.Frames.Add(BitmapFrame.Create(shot)); e.Save(f); }
+        menu.IsOpen = false;
+        Core.Settings.ConfirmDelete = false;
+        a.Close(); b.Close(); Core.List.Close(); Pump(200);
+        Check("창을 모두 닫아도 끝나지 않음", !Core.Exiting && Core.List == null);
+        Core.ShowList(); Pump(100);
+        foreach (var n in new[] { a.Note, b.Note }) Core.DeleteNote(n, Core.List!);
+        Core.Purge(Core.Trash); ToastWindow.Current?.Close(); Core.Settings.ConfirmDelete = true;
+    }
+
+    static void TestScale(string output)
+    {
+        Core.Settings.ConfirmDelete = false;
+        var note = new Note
+        {
+            Title = "이번 주 할 일", TwoRowToolbar = true, Height = 620, Left = 200, Top = 20,
+            Body = { new() { Spans = { new Span { Text = "금요일까지 마무리 " }, new Span { Secure = new SecureText { Cipher = SecureBox.Protect("abc") } } } } },
+            Tasks = new() { new() { Text = "보고서 작성" }, new() { Text = "검토 요청" } }, Done = { new() { Text = "주제", Done = DateTime.Now } },
+            Schedule = new() { new() { Year = 2026, Items = { new() { Month = 12, Day = 24, Text = "송년회" }, new() { Month = 12, Day = 31, EndYear = 2027, EndMonth = 1, EndDay = 3, Text = "신년 휴가" } } } },
+            Anniversaries = new() { new() { Month = 1, Day = 11, StartYear = 2022, Text = "결혼기념일" } },
+        };
+        Core.Notes.Add(note);
+        var w = Core.OpenNote(note); Pump(300);
+        Shot(w, Path.Combine(output, "scale-100.png"));
+        double before = w.Height, top = w.Top;
+        RichField FieldOf(string text) => All<RichField>(w).First(t => t.Text == text);
+        double task = FieldOf("보고서 작성").FontSize, icon = All<Button>(w).First(b => b.ToolTip as string == "업무 삭제").ActualHeight, bar = w.Toolbar.ActualHeight;
+        Check("기본 크기는 그대로", w.Editor.FontSize == 14.5 && task == 13 && w.ScaleText.Text == "100%");
+        var field = FieldOf("검토 요청"); field.Focus(); field.CaretPosition = field.Document.ContentEnd; Pump(50);
+        Check("Ctrl++로 키움", w.HandleKey(Key.OemPlus, ModifierKeys.Control) && note.FontScale == 110); Pump(100);
+        Check("입력하던 칸을 유지", Keyboard.FocusedElement is RichField { Text: "검토 요청" }, $"{Keyboard.FocusedElement}");
+        w.SetScale(150); Pump(200);
+        Check("본문, 제목, 업무, 일정이 함께 커짐", w.Editor.FontSize == 14.5 * 1.5 && w.TitleBox.FontSize == 22.5 && FieldOf("보고서 작성").FontSize == 19.5 && FieldOf("송년회").FontSize == 19.5 && FieldOf("결혼기념일").FontSize == 19.5);
+        Check("단추와 기능바는 그대로", All<Button>(w).First(b => b.ToolTip as string == "업무 삭제").ActualHeight == icon && w.Toolbar.ActualHeight == bar);
+        Shot(w, Path.Combine(output, "scale-150.png"));
+        foreach (int p in new[] { 200, 80 })
+        {
+            w.SetScale(p); Pump(250);
+            Shot(w, Path.Combine(output, $"scale-{p}.png"));
+            Check($"{p}%에서 내용 칸이 좁아지지 않음", new[] { "보고서 작성", "송년회", "신년 휴가", "결혼기념일" }.All(t => FieldOf(t).ActualWidth >= 90), string.Join(",", new[] { "보고서 작성", "송년회", "신년 휴가", "결혼기념일" }.Select(t => $"{FieldOf(t).ActualWidth:0}")));
+        }
+        Check("글자를 줄이면 늘어난 창도 돌아옴", Math.Abs(w.Height - before) < 1 && Math.Abs(w.Top - top) < 1, $"{w.Height} {before} / {w.Top} {top}");
+        w.SetScale(200); Pump(200);
+        Check("200%에서도 삭제 단추가 줄 안에 있음", All<Button>(w).Where(b => b.ToolTip as string is "기념일 삭제" or "일정 삭제" or "업무 삭제").All(b => b.TranslatePoint(new Point(b.ActualWidth, 0), w).X <= w.ActualWidth - 24));
+        w.SetScale(500); Check("200%까지", note.FontScale == 200); w.SetScale(10); Check("80%부터", note.FontScale == 80);
+        w.SetScale(130); w.Close(); Core.Flush();
+        var again = new Store(Core.Store.Dir); again.Load();
+        w = Core.OpenNote(note); Pump(150);
+        Check("다시 열어도 유지", again.Data.Notes.First(n => n.Id == note.Id).FontScale == 130 && w.Editor.FontSize == 14.5 * 1.3 && note.Body[0].Spans[1].Secure != null);
+        Check("Ctrl+0은 기본 크기", w.HandleKey(Key.D0, ModifierKeys.Control) && note.FontScale == 100);
+        w.Menu.IsOpen = true; Pump(250);
+        var card = (FrameworkElement)w.Menu.Child;
+        var shot = new RenderTargetBitmap((int)card.ActualWidth, (int)card.ActualHeight, 96, 96, PixelFormats.Pbgra32); shot.Render(card);
+        using (var f = File.Create(Path.Combine(output, "scale-menu.png"))) { var e = new PngBitmapEncoder(); e.Frames.Add(BitmapFrame.Create(shot)); e.Save(f); }
+        w.Menu.IsOpen = false;
+        Core.DeleteNote(note, w); Core.Purge(Core.Trash); ToastWindow.Current?.Close();
+        Core.Settings.ConfirmDelete = true;
+    }
+
+    static void TestExport(string output, string dir)
+    {
+        Core.Settings.ConfirmDelete = false;
+        const string Secret = "sample-1234";
+        var folder = Path.Combine(output, "export"); Directory.CreateDirectory(folder);
+        void Wait(Task t) { var until = DateTime.Now.AddSeconds(45); while (!t.IsCompleted && DateTime.Now < until) Pump(50); t.GetAwaiter().GetResult(); }
+        Span S(string t, bool b = false, bool i = false, bool u = false, bool s = false) => new() { Text = t, Bold = b, Italic = i, Underline = u, Strike = s };
+        var photo = new DrawingVisual();
+        using (var dc = photo.RenderOpen())
+        {
+            dc.DrawRectangle(new LinearGradientBrush(Color.FromRgb(0x8F, 0xC9, 0xF2), Color.FromRgb(0xFD, 0xE7, 0xC8), 90), null, new Rect(0, 0, 640, 400));
+            dc.DrawEllipse(Brushes.Gold, null, new Point(470, 130), 48, 48);
+        }
+        var bmp = new RenderTargetBitmap(640, 400, 96, 96, PixelFormats.Pbgra32); bmp.Render(photo);
+        var picture = Core.ImportImage(bmp); picture.Width = 240; picture.Zone = 2;
+        var note = new Note
+        {
+            Title = "이번 주 할 일", TwoRowToolbar = true, Height = 560, Images = { picture },
+            Body = new()
+            {
+                new() { Spans = { S("금요일", b: true), S("까지 "), S("마무리", u: true), S("하기, "), S("기울임", i: true), S(" "), S("취소", s: true) } },
+                new() { Spans = { S("와이파이 "), new Span { Secure = new SecureText { Cipher = SecureBox.Protect(Secret) } }, S(" 뒤") } },
+                new() { Spans = { S("특수 문자 <a & b> \"c\" *d* _e_") } },
+                new(),
+                new() { Level = 1, Spans = { S("우유") } }, new() { Level = 2, Spans = { S("저지방") } }, new() { Level = 1, Spans = { S("계란") } },
+            },
+            Tasks = new() { new() { Text = "보고서 작성" }, new() { Text = "검토 요청\n금요일까지 답 받기" }, new() { Text = "" }, new() { Text = "초안 정리", Spans = new() { S("초안", b: true), S(" 정리") } } },
+            Done = { new() { Text = "주제 정하기", Done = new DateTime(2026, 12, 29) } },
+            Schedule = new() { new() { Year = 2026, Items = { new() { Month = 12, Day = 24, Text = "송년회" }, new() { Month = 12, Day = 31, EndYear = 2027, EndMonth = 1, EndDay = 3, Text = "신년 휴가" } } }, new() { Year = 2027, Items = { new() { Month = 1, Day = 10, Text = "워크숍" } } } },
+            Anniversaries = new() { new() { Month = 1, Day = 11, StartYear = 2022, Text = "결혼기념일" } },
+        };
+        Core.Notes.Add(note);
+        var w = Core.OpenNote(note); w.Left = 300; w.Top = 40; Pump(300);
+        var doc = ExportDoc.From(note, new());
+
+        var text = Exporter.PlainText(doc).Replace("\r\n", "\n");
+        var expect = "이번 주 할 일\n\n금요일까지 마무리하기, 기울임 취소\n와이파이 [보안 상자] 뒤\n특수 문자 <a & b> \"c\" *d* _e_\n\n• 우유\n  • 저지방\n• 계란\n\n■ 업무표\n1. 보고서 작성\n2. 검토 요청\n   금요일까지 답 받기\n3. 초안 정리\n\n■ 일정표\n2026년\n12/24 송년회\n12/31 ~ 2027/1/3 신년 휴가 (4일간)\n2027년\n1/10 워크숍\n\n■ 기념일\n1/11 결혼기념일 (2022년부터)\n";
+        Check("글로 내보낸 모양", text == expect, text);
+        Check("업무만 복사", Exporter.TaskLines(note) == "보고서 작성\r\n검토 요청 금요일까지 답 받기\r\n초안 정리", Exporter.TaskLines(note));
+        Check("완료한 업무는 켰을 때만", !text.Contains("주제 정하기") && Exporter.PlainText(ExportDoc.From(note, new(Done: true))).Contains("■ 완료한 업무\r\n2026/12/29 주제 정하기"));
+        note.Order = new() { "Schedule", "Text", "Tasks", "Anniversaries" };
+        var moved = Exporter.PlainText(ExportDoc.From(note, new())); note.Order = null;
+        Check("옮겨 둔 순서를 따름", moved.IndexOf("일정표") < moved.IndexOf("금요일") && moved.IndexOf("금요일") < moved.IndexOf("업무표"));
+        Check("파일 이름", Exporter.FileName(new Note { Title = "a/b: c?" }) == "a b  c" && Exporter.FileName(new Note()) == "메모", Exporter.FileName(new Note { Title = "a/b: c?" }));
+
+        // 모든 형식으로 저장
+        foreach (var f in Exporter.Formats)
+        {
+            var path = Path.Combine(folder, "sample" + f.Ext);
+            Wait(Exporter.WriteAsync(doc, path));
+            var all = new List<string>();
+            if (f.Ext is ".docx" or ".hwpx" or ".pptx")
+            {
+                using var zip = System.IO.Compression.ZipFile.OpenRead(path);
+                foreach (var e in zip.Entries.Where(e => !e.FullName.EndsWith(".png") && e.FullName != "mimetype"))
+                {
+                    using var reader = new StreamReader(e.Open()); var xml = reader.ReadToEnd(); all.Add(xml);
+                    System.Xml.Linq.XDocument.Parse(xml); // 잘못된 XML이면 여기서 예외가 난다.
+                }
+                if (f.Ext == ".hwpx") Check("hwpx의 첫 파일은 압축하지 않은 mimetype", zip.Entries[0].FullName == "mimetype" && zip.Entries[0].CompressedLength == zip.Entries[0].Length);
+                if (f.Ext == ".pptx") Check("슬라이드는 한 장", zip.Entries.Count(e => e.FullName.StartsWith("ppt/slides/slide")) == 1);
+                Check(f.Name + "에 이미지가 들어감", zip.Entries.Any(e => e.FullName.EndsWith("image1.png") && e.Length > 500));
+            }
+            else all.Add(File.ReadAllText(path));
+            Check(f.Name + ": 저장되고 보안 상자 내용이 없음", new FileInfo(path).Length > 200 && all.All(x => !x.Contains(Secret)) && (f.Ext == ".pdf" ? all[0].StartsWith("%PDF") : all.Any(x => x.Contains("보안 상자"))));
+        }
+        // 보안 상자의 내용은 켰을 때만 들어간다
+        var shown = ExportDoc.From(note, new(Secure: true));
+        Check("켜면 보안 상자 내용이 글에 들어감", Exporter.PlainText(shown).Contains("와이파이 " + Secret + " 뒤") && !Exporter.PlainText(shown).Contains("[보안 상자]"));
+        foreach (var f in Exporter.Formats)
+        {
+            var path = Path.Combine(folder, "secure" + f.Ext); Wait(Exporter.WriteAsync(shown, path));
+            if (f.Ext == ".pdf") continue; // 글이 압축되어 있어 화면으로 확인한다.
+            string all;
+            if (f.Ext is ".docx" or ".hwpx" or ".pptx")
+            {
+                using var zip = System.IO.Compression.ZipFile.OpenRead(path);
+                all = string.Concat(zip.Entries.Where(e => e.FullName.EndsWith(".xml")).Select(e => { using var r = new StreamReader(e.Open()); return r.ReadToEnd(); }));
+            }
+            else all = File.ReadAllText(path);
+            Check(f.Name + ": 켜면 내용이 들어감", all.Contains(Secret));
+        }
+        Note Boxed(string cipher) => new() { Body = { new() { Spans = { new Span { Secure = new SecureText { Cipher = cipher } } } } } };
+        Check("서식 유지, 빈 상자와 열 수 없는 상자는 표시만", ((TextPart)ExportDoc.From(Boxed(SecureBox.Protect(new List<Span> { S("가"), S("나", b: true) })), new(Secure: true)).Parts[0]).Spans is [{ Bold: false }, { Text: "나", Bold: true }]
+            && new[] { "", "AAAA" }.All(c => Exporter.PlainText(ExportDoc.From(Boxed(c), new(Secure: true))).Trim() == "[보안 상자]"));
+        Check("MD 이미지 폴더", File.Exists(Path.Combine(folder, "sample_이미지", "1.png")));
+        Console.WriteLine(File.ReadAllText(Path.Combine(folder, "sample.md")));
+        Check("PDF 임시 파일이 남지 않음", Directory.GetDirectories(Path.GetTempPath(), "StickyMemo-*").Length == 0);
+
+        // 내용이 많아도 PPT는 한 장에 들어간다
+        var longNote = new Note { Title = "아주 긴 메모", Tasks = new(), Anniversaries = new(), Schedule = new() { new() { Year = 2027 } }, Images = { picture } };
+        for (int i = 1; i <= 40; i++) longNote.Body.Add(new() { Spans = { S($"{i}번째 문단입니다. 여러 줄로 이어지는 조금 긴 글을 넣어 단을 나누고 글자를 줄이는지 확인합니다.") } });
+        for (int i = 1; i <= 40; i++) longNote.Tasks.Add(new() { Text = $"{i}번째 업무" });
+        for (int i = 1; i <= 20; i++) longNote.Schedule[0].Items.Add(new() { Month = 1 + i % 12, Day = i, Text = $"{i}번째 일정" });
+        var many = ExportDoc.From(longNote, new());
+        var layout = Pptx.Arrange(many);
+        Console.WriteLine($"long {layout.Size}pt {layout.Columns}"); Check("긴 메모도 한 장 안에", layout.Items.All(p => p.Y + p.H <= 540 && p.X + p.W <= 960) && layout.Items.Count == 40 + 41 + 21 + 1, $"{layout.Size}pt {layout.Columns}단 {layout.Items.Count}");
+        var little = Pptx.Arrange(ExportDoc.From(new Note { Title = "짧음", Body = new() { new() { Spans = { S("한 줄") } } } }, new()));
+        Check("짧은 메모는 큰 글자로", little.Size == 20 && little.Columns == 1);
+        foreach (var ext in new[] { ".pptx", ".docx", ".hwpx" }) Wait(Exporter.WriteAsync(many, Path.Combine(folder, "long" + ext)));
+        foreach (var f in Exporter.Formats.Where(f => f.Ext != ".pdf")) Wait(Exporter.WriteAsync(ExportDoc.From(new Note(), new()), Path.Combine(folder, "empty" + f.Ext)));
+
+        // 창
+        var x = new ExportWindow(w) { Owner = w, WindowStartupLocation = WindowStartupLocation.Manual, Left = 700, Top = 60 };
+        x.Show(); Pump(300);
+        string[] Labels() => All<System.Windows.Controls.Primitives.ButtonBase>(x).Where(b => b.IsVisible).Select(b => b.Content as string ?? "").ToArray();
+        Check("창의 단추", new[] { "전체 복사", "업무만 복사", "PDF", "Word", "한글", "PPT", "HTML", "MD", "TXT", "이미지와 그림", "완료한 업무", "PDF로 저장" }.All(Labels().Contains), string.Join(",", Labels()));
+        Shot(x, Path.Combine(output, "export-window.png"));
+        void Push(string label) => All<System.Windows.Controls.Primitives.ButtonBase>(x).First(b => b.Content as string == label).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        All<RadioButton>(x).First(b => (string)b.Content == "TXT").IsChecked = true; Pump();
+        Check("형식을 고르면 단추가 바뀜", Labels().Contains("TXT로 저장"));
+        Wait(x.SaveToAsync(Path.Combine(folder, "window.txt"))); Pump(200);
+        Check("저장하면 닫히고 알림이 뜸", !x.IsVisible && w.Toast.IsVisible && w.ToastText.Text.StartsWith("저장했습니다") && File.ReadAllText(Path.Combine(folder, "window.txt")) == Exporter.PlainText(doc));
+        string? alert = null; var before = Core.Alert; Core.Alert = t => alert = t;
+        x = new ExportWindow(w) { Owner = w }; x.Show(); Pump(200);
+        using (File.Open(Path.Combine(folder, "window.txt"), FileMode.Open, FileAccess.Read, FileShare.None)) Wait(x.SaveToAsync(Path.Combine(folder, "window.txt")));
+        Check("열려 있는 파일이면 알려 주고 창은 그대로", alert?.StartsWith("저장하지 못했습니다") == true && x.IsVisible && x.IsEnabled);
+        Core.Alert = before;
+
+        // 복사. 쓰던 클립보드의 글은 되돌려 놓는다.
+        var kept = Clipboard.ContainsText() ? Clipboard.GetText() : null;
+        Push("전체 복사"); Pump(200);
+        Check("전체 복사", Clipboard.GetText() == Exporter.PlainText(doc) && w.ToastText.Text == "복사했습니다.\n보안 상자 내용과 이미지는 뺐습니다." && !x.IsVisible, w.ToastText.Text);
+        Shot(w, Path.Combine(output, "export-toast.png"));
+        x = new ExportWindow(w) { Owner = w, WindowStartupLocation = WindowStartupLocation.Manual, Left = 700, Top = 60 }; x.Show(); Pump(200);
+        var secure = All<CheckBox>(x).First(c => (string)c.Content == "보안 상자의 내용");
+        bool off = secure.IsChecked == false; secure.IsChecked = true; Pump(150);
+        Shot(x, Path.Combine(output, "export-secure.png"));
+        Push("전체 복사"); Pump(200);
+        Check("보안 상자까지 복사, 클립보드 기록에서는 제외", off && Clipboard.GetText().Contains(Secret) && Clipboard.ContainsData("ExcludeClipboardContentFromMonitorProcessing") && w.ToastText.Text == "복사했습니다.\n이미지는 뺐습니다.", w.ToastText.Text);
+        x = new ExportWindow(w) { Owner = w }; x.Show(); Pump(150);
+        Check("다시 열면 꺼져 있음", All<CheckBox>(x).First(c => (string)c.Content == "보안 상자의 내용").IsChecked == false); x.Close();
+        Check("이미지 복사", Exporter.CopyImage(picture) && Clipboard.GetImage() is { PixelWidth: 640, PixelHeight: 400 });
+        if (kept != null) Clipboard.SetText(kept); else Clipboard.Clear();
+
+        // 실제 메뉴에서 열기
+        ExportWindow? opened = null;
+        w.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () => { opened = Application.Current.Windows.OfType<ExportWindow>().FirstOrDefault(v => v.IsVisible); opened?.Close(); });
+        var item = LogicalTreeHelper.GetChildren(w.Menu.Child).OfType<Panel>().Append((w.Menu.Child as Border)?.Child as Panel).Where(p => p != null).SelectMany(p => p!.Children.OfType<Button>()).First(b => b.Content as string == "내보내기");
+        item.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); Pump(200);
+        Check("⋯ 메뉴의 내보내기로 창이 열림", opened != null);
+        var frame = All<FrameworkElement>(w).First(e => e.GetType().GetMethod("BuildMenu", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance) != null);
+        var imageMenu = (ContextMenu)frame.GetType().GetMethod("BuildMenu", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(frame, null)!;
+        Check("이미지 메뉴에 이미지 복사", imageMenu.Items.OfType<MenuItem>().Any(m => m.Header as string == "이미지 복사"));
+
+        var plain = new Note { Title = "글만", TwoRowToolbar = true }; Core.Notes.Add(plain);
+        var pw = Core.OpenNote(plain); Pump(150);
+        x = new ExportWindow(pw) { Owner = pw }; x.Show(); Pump(200);
+        Check("없는 내용의 선택은 숨김", !Labels().Contains("업무만 복사") && !Labels().Contains("이미지와 그림") && !Labels().Contains("완료한 업무"));
+        x.Close(); Core.DeleteNote(plain, pw); Core.DeleteNote(note, w);
         Core.Settings.ConfirmDelete = true;
     }
 
@@ -1313,19 +1723,20 @@ static class Program
         App.AutoStart = false;
         var app = new App();
         app.InitializeComponent();
+        SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext()); // 앱에서처럼 await 뒤에도 화면 스레드로 돌아온다.
         app.DispatcherUnhandledException += (_, e) => { Check("처리되지 않은 예외", false, e.Exception.ToString()); e.Handled = true; };
 
         Core.Alert = t => Check("예상하지 못한 알림", false, t);
         // 창이 멈춰도 테스트가 끝나도록 한다.
-        new Thread(() => { Thread.Sleep(60000); Console.WriteLine("FAIL  시간 초과"); Environment.Exit(99); }) { IsBackground = true }.Start();
+        new Thread(() => { Thread.Sleep(args.Length > 1 ? 60000 : 120000); Console.WriteLine("FAIL  시간 초과"); Environment.Exit(99); }) { IsBackground = true }.Start();
         Core.Init(dir);
         Core.Settings.Theme = "Light";
-        Core.Settings.CaptureSource = false;
         Core.ApplyTheme();
         Core.ShowList();
 
         // 두 번째 인수로 고친 기능만 골라 테스트한다. 없으면 전체를 돌린다.
-        if (args.Length > 1)
+        bool basic = args.Length == 2 && args[1] == "basic"; // 작성, 목록, 검색, 캡처, 저장 같은 기본 기능만
+        if (args.Length > 1 && !basic)
         {
             foreach (var group in args[1..])
                 switch (group)
@@ -1341,13 +1752,17 @@ static class Program
                     case "guide": GuideShots(output); break;           // 사용 가이드에 넣을 화면 만들기(테스트 아님)
                     case "rename": TestRename(output); break;          // 예전 이름에서 메모와 자동 실행 이어받기
                     case "done": TestDone(output, dir); break;         // 업무 완료와 완료 목록
+                    case "trash": TestTrash(output); break;            // 휴지통
+                    case "backup": TestBackup(output, dir); break;     // JSON 백업과 가져오기
+                    case "tray": TestTray(output); break;              // 트레이 아이콘
+                    case "scale": TestScale(output); break;            // 글자 크기
+                    case "export": TestExport(output, dir); break;     // 내보내기와 복사
                     case "secure": TestSecure(output, dir); break;     // 보안 상자
                     case "lines": TestLines(output, dir); break;       // Alt+Enter 줄바꿈
                     case "anniversary": TestAnniversary(output, dir); break;
                     case "fold": TestFold(output, dir); break;         // 기능바에 맞춰 접고 펼치기
-                    default: Check("테스트 이름: " + group, false, "sections, images, drawing, blocks, toolbar, fold, range, hint, startup, rename, done, lines, anniversary, secure 중 하나"); break;
+                    default: Check("테스트 이름: " + group, false, "basic, sections, images, drawing, blocks, toolbar, fold, range, hint, startup, rename, done, lines, anniversary, secure, export, trash, backup, tray, scale 중 하나"); break;
                 }
-            SourceTracker.Stop();
             Console.WriteLine(_failed == 0 ? "모두 통과" : $"{_failed}개 실패");
             return _failed;
         }
@@ -1411,7 +1826,6 @@ static class Program
         var w2 = Core.NewNote(w);
         w2.Editor.AppendText("회의 준비 자료");
         w2.SetColor("Ocean");
-        w2.SetSource(new SourceInfo { App = "chrome", Title = "예제 페이지", Url = "https://example.com/" });
         Core.Flush(); Pump();
         Check("목록 표시", Core.List!.Items.Items.Count == 2);
         Core.List.Search.Text = "우유";
@@ -1444,7 +1858,7 @@ static class Program
         Check("닫아도 메모 유지", Core.Notes.Count == 2 && !w2.Note.IsOpen);
         w2 = Core.OpenNote(w2.Note);
         w2.CommitText();
-        Check("다시 열기", w2.Note.PlainText == "회의 준비 자료" && w2.SourceRow.IsVisible);
+        Check("다시 열기", w2.Note.PlainText == "회의 준비 자료");
         var blank = Core.NewNote(w);
         blank.Close();
         Check("빈 메모는 남지 않음", Core.Notes.Count == 2);
@@ -1457,22 +1871,30 @@ static class Program
         w.Editor.RaiseEvent(paste);
         Check("붙여넣기는 텍스트만", paste.FormatToApply == DataFormats.UnicodeText && !paste.DataObject.GetDataPresent(DataFormats.Rtf));
 
-        TestSections(output, dir);
-        TestImages(output, dir);
-        TestDrawing(output);
-        TestBlocks(output, dir);
-        TestBlocks(output, dir);
-        TestTextArea(output);
-        TestToolbar(output);
-        TestFold(output, dir);
-        TestRange(output, dir);
-        TestHint();
-        TestStartup(dir);
-        TestRename(output);
-        TestDone(output, dir);
-        TestLines(output, dir);
-        TestAnniversary(output, dir);
-        TestSecure(output, dir);
+        if (!basic)
+        {
+            TestSections(output, dir);
+            TestImages(output, dir);
+            TestDrawing(output);
+            TestBlocks(output, dir);
+            TestBlocks(output, dir);
+            TestTextArea(output);
+            TestToolbar(output);
+            TestFold(output, dir);
+            TestRange(output, dir);
+            TestHint();
+            TestStartup(dir);
+            TestRename(output);
+            TestDone(output, dir);
+            TestLines(output, dir);
+            TestAnniversary(output, dir);
+            TestSecure(output, dir);
+            TestExport(output, dir);
+            TestTrash(output);
+            TestBackup(output, dir);
+            TestTray(output);
+            TestScale(output);
+        }
         // 목록에서 클릭하면 맨 앞으로
         Core.RefreshLists(); Pump();
         int Depth(Window x)
@@ -1541,7 +1963,11 @@ static class Program
         Core.List.SetDocked(false); Pump(500);
         Check("화면 고정/해제", during < before && Native.WorkArea(Core.List).Width == before, $"{before} {during} {Native.WorkArea(Core.List).Width}");
 
-        // 화면 캡처 함수와 출처
+        // 1.3까지의 메모에 남은 출처 기록은 무시한다
+        var legacy = System.Text.Json.JsonSerializer.Deserialize<Note>("{\"Left\":1,\"Top\":1,\"Title\":\"옛 메모\",\"Source\":{\"Title\":\"페이지\",\"App\":\"chrome\",\"Url\":\"https://example.com/\"}}")!;
+        Check("출처가 붙은 예전 메모도 열림", legacy.Title == "옛 메모" && !legacy.Matches("페이지") && !System.Text.Json.JsonSerializer.Serialize(legacy).Contains("example.com"));
+
+        // 화면 캡처 함수
         var shot = Native.CaptureScreen(new Native.RECT { Left = 0, Top = 0, Right = 50, Bottom = 40 });
         Check("화면 캡처", shot.PixelWidth == 50 && shot.PixelHeight == 40);
         var capture = new CaptureWindow();
@@ -1550,13 +1976,13 @@ static class Program
         var virt = Native.VirtualScreen();
         capture.Close();
         Check("캡처 창이 전체 화면을 덮음", covered.Width == virt.Width && covered.Height == virt.Height, $"{covered.Width}x{covered.Height} / {virt.Width}x{virt.Height}");
-        Check("주소 정리", SourceTracker.NormalizeUrl("example.com/x") == "https://example.com/x" && SourceTracker.NormalizeUrl("검색어 입력") == null);
-        Check("브라우저 제목 정리", SourceTracker.CleanTitle("뉴스 - Google Chrome") == "뉴스");
 
         // 삭제
         Core.Settings.ConfirmDelete = false;
         w.HandleKey(Key.D, ModifierKeys.Control);
-        Check("삭제하면 이미지도 삭제", Core.Notes.Count == 1 && !File.Exists(file));
+        Check("삭제하면 휴지통으로", Core.Notes.Count == 1 && File.Exists(file));
+        Core.Purge(Core.Trash);
+        Check("휴지통을 비우면 이미지도 삭제", Core.Trash.Count == 0 && !File.Exists(file));
 
         // 손상된 파일 복구
         Core.Flush();
@@ -1565,7 +1991,6 @@ static class Program
         var recovered = new Store(dir);
         Check("손상 시 백업 복구", recovered.Load() != null && recovered.Data.Notes.Count >= 1 && Directory.GetFiles(dir, "notes.damaged-*").Length == 1);
 
-        SourceTracker.Stop();
         Console.WriteLine(_failed == 0 ? "모두 통과" : $"{_failed}개 실패");
         return _failed;
     }

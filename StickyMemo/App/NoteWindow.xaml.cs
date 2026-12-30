@@ -34,6 +34,7 @@ public partial class NoteWindow : Window
         Theme.BuildPalette(Palette, key => { SetColor(key); Menu.IsOpen = false; });
         TitleBox.Text = note.Title;
         ApplyColor();
+        ApplyScale();
         RichText.Write(Editor.Document, note.Body);
         Editor.IsUndoEnabled = false; // 불러오기 자체는 실행 취소 대상이 아니다.
         Editor.IsUndoEnabled = true;
@@ -50,7 +51,6 @@ public partial class NoteWindow : Window
         FreeBoard.SizeChanged += (_, _) => Pictures.Arrange();
         foreach (var e in new FrameworkElement[] { Body, Bar, Board0, Board1, Board2, Board4, Board5, TaskScroll, ScheduleScroll, AnniversaryScroll }) e.SizeChanged += (_, _) => LimitSections();
         ShowImages();
-        ShowSource();
         UpdateHintAndTitle();
 
         Editor.TextChanged += (_, _) =>
@@ -98,6 +98,12 @@ public partial class NoteWindow : Window
         DataObject.AddPastingHandler(Editor, Editor_Pasting);
 
         PreviewKeyDown += OnKey;
+        PreviewMouseWheel += (_, e) =>
+        {
+            if (Keyboard.Modifiers != ModifierKeys.Control) return;
+            SetScale(Note.FontScale + Math.Sign(e.Delta) * 10);
+            e.Handled = true;
+        };
         PreviewDragOver += (_, e) => { if (DroppedImages(e).Length > 0) { e.Effects = DragDropEffects.Copy; e.Handled = true; } };
         PreviewDrop += (_, e) =>
         {
@@ -328,6 +334,52 @@ public partial class NoteWindow : Window
         _links?.InvalidateVisual();
     }
 
+    // ---- 글자 크기 ----
+
+    /// <summary>글자 크기 배율. 단추와 기능바는 그대로 두고 글만 바꾼다.</summary>
+    internal double Scale => Note.FontScale / 100.0;
+
+    internal void SetScale(int percent)
+    {
+        percent = Math.Clamp(percent, 80, 200);
+        if (percent == Note.FontScale) return;
+        // 글자를 키워 늘어난 창은 다시 줄일 때 함께 돌아온다. 그사이 사용자가 크기를 바꿨으면 그 크기를 따른다.
+        if (_beforeScale == null || Math.Abs(Height - _scaled.Height) >= 1) _beforeScale = _scaled = (Top, Height);
+        Note.FontScale = percent;
+        ApplyScale();
+        Sections.Rescale();
+        Core.MarkDirty();
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
+        {
+            if (_beforeScale is not { } before) return;
+            if (_beforeExpand == null && WindowState == WindowState.Normal && Height > before.Height)
+            {
+                bool moved = Math.Abs(Top - _scaled.Top) >= 1;
+                Height = Math.Min(Height, Math.Max(before.Height, NeededHeight()));
+                if (!moved) Top = before.Top;
+            }
+            GrowToFit();
+            _scaled = (Top, Height);
+        });
+    }
+
+    (double Top, double Height)? _beforeScale; // 글자 크기를 바꾸기 전의 창
+    (double Top, double Height) _scaled;        // 글자 크기에 맞춰 늘린 창
+
+    void ApplyScale()
+    {
+        Note.FontScale = Math.Clamp(Note.FontScale, 80, 200);
+        Editor.FontSize = 14.5 * Scale;
+        TitleBox.FontSize = 15 * Scale;
+        BarRow.Height = new GridLength(46 + Math.Max(0, Scale - 1) * 18);
+        ScaleText.Text = $"{Note.FontScale}%";
+        SecureBox.Refit(Editor.Document);
+    }
+
+    void Smaller_Click(object s, RoutedEventArgs e) => SetScale(Note.FontScale - 10);
+    void Bigger_Click(object s, RoutedEventArgs e) => SetScale(Note.FontScale + 10);
+    void NormalSize_Click(object s, RoutedEventArgs e) => SetScale(100);
+
     // ---- 서식 ----
 
     RichTextBox? _active;
@@ -429,9 +481,12 @@ public partial class NoteWindow : Window
             case (ModifierKeys.Control, Key.T): Format("Strike"); return true;
             case (ModifierKeys.Control | ModifierKeys.Shift, Key.L): Format("Bullet"); return true;
             case (ModifierKeys.Control | ModifierKeys.Shift, Key.S): CaptureAsync(); return true;
+            case (ModifierKeys.Control or ModifierKeys.Control | ModifierKeys.Shift, Key.OemPlus): case (ModifierKeys.Control, Key.Add): SetScale(Note.FontScale + 10); return true;
+            case (ModifierKeys.Control, Key.OemMinus or Key.Subtract): SetScale(Note.FontScale - 10); return true;
+            case (ModifierKeys.Control, Key.D0 or Key.NumPad0): SetScale(100); return true;
             // 저장되지 않는 RichTextBox 기본 서식(정렬, 글자 크기, 첨자 등)은 막는다.
-            case (ModifierKeys.Control, Key.L or Key.E or Key.R or Key.J or Key.OemOpenBrackets or Key.OemCloseBrackets or Key.OemPlus): return true;
-            case (ModifierKeys.Control | ModifierKeys.Shift, Key.N or Key.OemPlus or Key.OemComma or Key.OemPeriod): return true;
+            case (ModifierKeys.Control, Key.L or Key.E or Key.R or Key.J or Key.OemOpenBrackets or Key.OemCloseBrackets): return true;
+            case (ModifierKeys.Control | ModifierKeys.Shift, Key.N or Key.OemComma or Key.OemPeriod): return true;
             default: return false;
         }
     }
@@ -577,37 +632,7 @@ public partial class NoteWindow : Window
         }
         if (capture?.Result == null) return;
         AddImage(Core.ImportImage(capture.Result));
-        if (Core.Settings.CaptureSource && SourceTracker.Describe(capture.SourceWindow) is { } info)
-            SetSource(await SourceTracker.AddUrlAsync(info, capture.SourceWindow));
     }
-
-    // ---- 출처 ----
-
-    public async void AttachBrowserSource()
-    {
-        if (await SourceTracker.CurrentBrowserAsync() is { } info && Note.Source == null) SetSource(info);
-    }
-
-    public void SetSource(SourceInfo? source)
-    {
-        Note.Source = source;
-        ShowSource();
-        Core.NotifyChanged();
-    }
-
-    void ShowSource()
-    {
-        var s = Note.Source;
-        SourceRow.Visibility = s == null ? Visibility.Collapsed : Visibility.Visible;
-        if (s == null) return;
-        SourceText.Text = s.Title;
-        SourceText.ToolTip = s.Url ?? s.App;
-        SourceText.Cursor = s.Url != null ? Cursors.Hand : null;
-        SourceText.SetResourceReference(TextBlock.ForegroundProperty, s.Url != null ? "NoteLink" : "NoteSub");
-    }
-
-    void Source_Click(object s, MouseButtonEventArgs e) => Core.OpenLink(Note.Source?.Url);
-    void ClearSource_Click(object s, RoutedEventArgs e) => SetSource(null);
 
     // ---- 제목 줄 ----
 
@@ -621,6 +646,35 @@ public partial class NoteWindow : Window
     void Menu_Click(object s, RoutedEventArgs e) => Menu.IsOpen = true;
     void List_Click(object s, RoutedEventArgs e) { Menu.IsOpen = false; Core.ShowList(); }
     void Delete_Click(object s, RoutedEventArgs e) { Menu.IsOpen = false; Core.DeleteNote(Note, this); }
+
+    void Export_Click(object s, RoutedEventArgs e) { Menu.IsOpen = false; new ExportWindow(this) { Owner = this }.ShowDialog(); }
+
+    readonly System.Windows.Threading.DispatcherTimer _toastTimer = new();
+    string? _toastFile;
+
+    /// <summary>메모 아래쪽에 알림을 잠깐 보여 준다. 파일을 넘기면 눌러서 열 수 있다.</summary>
+    internal void ShowToast(string text, string? file = null)
+    {
+        ToastText.Text = text;
+        _toastFile = file;
+        Toast.Cursor = file == null ? null : Cursors.Hand;
+        Toast.Visibility = Visibility.Visible;
+        _toastTimer.Stop();
+        _toastTimer.Interval = TimeSpan.FromSeconds(file == null ? 3 : 7);
+        _toastTimer.Tick -= HideToast;
+        _toastTimer.Tick += HideToast;
+        _toastTimer.Start();
+    }
+
+    void HideToast(object? s, EventArgs e) { _toastTimer.Stop(); Toast.Visibility = Visibility.Collapsed; }
+
+    void Toast_Click(object s, MouseButtonEventArgs e)
+    {
+        HideToast(null, EventArgs.Empty);
+        if (_toastFile == null) return;
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(_toastFile) { UseShellExecute = true }); }
+        catch (System.ComponentModel.Win32Exception) { Core.Alert("이 파일을 열 수 있는 프로그램이 없습니다.\n\n" + _toastFile); }
+    }
 
     void Pin_Click(object s, RoutedEventArgs e)
     {

@@ -12,6 +12,7 @@ public partial class App : Application
 
     Mutex? _mutex;
     EventWaitHandle? _showEvent;
+    TrayIcon? _tray;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -71,12 +72,13 @@ public partial class App : Application
             Core.EnableStartupOnce();
             Core.RefreshStartupPath();
         }
+        _tray = new TrayIcon();
         Core.OpenInitial(e.Args.Contains("--startup"));
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
-        SourceTracker.Stop();
+        _tray?.Dispose();
         base.OnExit(e);
     }
 }

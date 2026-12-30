@@ -42,6 +42,28 @@ class SectionsView
         ContentChanged?.Invoke();
     }
 
+    double Scale => _w.Scale;
+    /// <summary>글자가 커지면 첫 줄의 가운데가 내려간다. 단추를 그 옆에 맞출 때 쓴다.</summary>
+    double Drop => Math.Max(0, (Scale - 1) * 8.7);
+    /// <summary>글자가 작아지면 반대로 글을 내려 단추의 가운데에 맞춘다.</summary>
+    double Lower => Math.Max(0, (1 - Scale) * 8.7);
+
+    /// <summary>글자 크기가 바뀌었을 때 다시 그린다. 입력하던 칸과 커서 자리는 그대로 둔다.</summary>
+    internal void Rescale()
+    {
+        List<RichField> Fields() => new[] { _w.TaskScroll, _w.ScheduleScroll, _w.AnniversaryScroll }.SelectMany(h => FieldsIn(h.Content as DependencyObject)).ToList();
+        var focused = Keyboard.FocusedElement as RichField;
+        int index = focused == null ? -1 : Fields().IndexOf(focused);
+        int caret = index < 0 ? 0 : focused!.Document.ContentStart.GetOffsetToPosition(focused.CaretPosition);
+        Build();
+        if (index < 0 || Fields().ElementAtOrDefault(index) is not { } field) return;
+        field.CaretPosition = field.Document.ContentStart.GetPositionAtOffset(caret) ?? field.Document.ContentEnd;
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, () => field.Focus());
+    }
+
+    static IEnumerable<RichField> FieldsIn(DependencyObject? parent) => parent == null ? [] :
+        LogicalTreeHelper.GetChildren(parent).OfType<DependencyObject>().SelectMany(c => c is RichField f ? [f] : FieldsIn(c));
+
     void Build()
     {
         _taskRows = null;
@@ -143,12 +165,12 @@ class SectionsView
 
     Grid TaskRow(TaskItem task)
     {
-        var row = Row(26, 22);
+        var row = Row(26, 22 * Math.Max(1, Scale));
         row.Tag = task;
-        var number = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 0) }; // 여러 줄이면 첫 줄에 맞춘다.
+        var number = new TextBlock { FontSize = 13 * Scale, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8 + Lower, 0, 0) }; // 여러 줄이면 첫 줄에 맞춘다.
         number.SetResourceReference(TextBlock.ForegroundProperty, "NoteAccent");
         var badge = new Border { Background = Brushes.Transparent, Child = number, Cursor = Cursors.SizeNS, ToolTip = "끌어서 순서 변경 (Alt+↑/↓)" };
-        var grip = new TextBlock { Text = "\uE784", FontFamily = (FontFamily)Application.Current.FindResource("Icons"), FontSize = 13, Margin = new Thickness(0, 10, 0, 0) };
+        var grip = new TextBlock { Text = "\uE784", FontFamily = (FontFamily)Application.Current.FindResource("Icons"), FontSize = 13, Margin = new Thickness(0, 10 + Drop, 0, 0) };
         grip.SetResourceReference(TextBlock.ForegroundProperty, "NoteAccent");
         var gripArea = new Border { Background = Brushes.Transparent, Child = grip, Padding = new Thickness(2, 0, 8, 0), Cursor = Cursors.SizeNS, ToolTip = badge.ToolTip };
         void StartDrag(object s, MouseButtonEventArgs e)
@@ -453,7 +475,7 @@ class SectionsView
         var used = _note.Schedule!.Where(y => y != year).Select(y => y.Year).ToHashSet();
         int first = Math.Min(year.Year, DateTime.Today.Year) - 5, last = Math.Max(year.Year, DateTime.Today.Year) + 10;
         var pick = Combo("연도", Enumerable.Range(first, last - first + 1).Where(y => !used.Contains(y)), "{0}년", year.Year);
-        pick.Width = 82;
+        pick.Width = 82 * Math.Max(1, Scale);
         pick.Margin = new Thickness(-7, 0, 0, 0);
         OnPicked(pick, () =>
         {
@@ -545,7 +567,7 @@ class SectionsView
     Grid ScheduleRow(ScheduleYear year, ScheduleItem item, StackPanel rows, Action<UIElement?> sort)
     {
         var row = new Grid { Margin = new Thickness(0, 0, 0, 5), Tag = item };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, MinWidth = 80 });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, MinWidth = 80 * Scale });
         row.ColumnDefinitions.Add(new ColumnDefinition());
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -556,12 +578,12 @@ class SectionsView
         ComboBox endYear = DateCombo("종료 연도", "연도"), endMonth = DateCombo("종료 월", "월"), endDay = DateCombo("종료 일", "일");
         var text = Field(item, "일정 내용", null);
 
-        var days = new TextBlock { FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+        var days = new TextBlock { FontSize = 11 * Scale, VerticalAlignment = VerticalAlignment.Center };
         days.SetResourceReference(TextBlock.ForegroundProperty, "NoteAccent");
         var badge = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(6, 1, 6, 2), Margin = new Thickness(3, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Child = days };
         badge.SetResourceReference(Border.BackgroundProperty, "NoteItem");
 
-        var tilde = new TextBlock { Text = "~", FontSize = 13, FontWeight = FontWeights.SemiBold, Margin = new Thickness(2, 0, 2, 0), VerticalAlignment = VerticalAlignment.Center };
+        var tilde = new TextBlock { Text = "~", FontSize = 13 * Scale, FontWeight = FontWeights.SemiBold, Margin = new Thickness(2, 0, 2, 0), VerticalAlignment = VerticalAlignment.Center };
         tilde.SetResourceReference(TextBlock.ForegroundProperty, "NoteAccent");
         var from = new StackPanel { Orientation = Orientation.Horizontal, Children = { month, day, tilde } };
         var to = new StackPanel { Orientation = Orientation.Horizontal, Children = { endYear, endMonth, endDay } };
@@ -581,7 +603,17 @@ class SectionsView
             double both = from.DesiredSize.Width + to.DesiredSize.Width;
             if (both <= room && both + badge.DesiredSize.Width > room) badge.Visibility = Visibility.Collapsed;
         }
-        row.SizeChanged += (_, e) => { if (e.WidthChanged) FitBadge(); };
+        // 글자를 키워 한 줄에 내용 자리가 모자라면, 연속 일정처럼 내용을 둘째 줄에 놓는다.
+        void Place()
+        {
+            bool range = item.IsRange, two = range || (row.ActualWidth > 0 && row.ActualWidth < buttons * 2 + 170 * Scale);
+            Grid.SetColumnSpan(dates, two ? 2 : 1);
+            Grid.SetRow(text, two ? 1 : 0);
+            Grid.SetColumn(text, two ? 0 : 1);
+            Grid.SetColumnSpan(text, two ? 4 : 1);
+            text.Margin = two ? new Thickness(4, -4, 8, 4) : new Thickness(0, 5 + Lower, 0, 5);
+        }
+        row.SizeChanged += (_, e) => { if (e.WidthChanged) { Place(); FitBadge(); } };
 
         bool filling = false;
         // 고를 수 있는 날짜와 배치를 지금 값에 맞춘다.
@@ -606,11 +638,7 @@ class SectionsView
             days.Text = $"{item.Days(year.Year)}일간";
             tilde.Visibility = to.Visibility = range ? Visibility.Visible : Visibility.Collapsed;
             endYear.Visibility = item.EndYear != year.Year ? Visibility.Visible : Visibility.Collapsed; // 연도는 해를 넘길 때만 보인다.
-            Grid.SetColumnSpan(dates, range ? 2 : 1);
-            Grid.SetRow(text, range ? 1 : 0);
-            Grid.SetColumn(text, range ? 0 : 1);
-            Grid.SetColumnSpan(text, range ? 4 : 1);
-            text.Margin = range ? new Thickness(4, -4, 8, 4) : new Thickness(0, 5, 0, 5);
+            Place();
             FitBadge();
             filling = false;
         }
@@ -726,7 +754,7 @@ class SectionsView
     Grid AnniversaryRow(Anniversary item)
     {
         var row = new Grid { Margin = new Thickness(0, 0, 0, 5), Tag = item };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, MinWidth = 80 });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, MinWidth = 80 * Scale });
         row.ColumnDefinitions.Add(new ColumnDefinition());
         for (int i = 0; i < 3; i++) row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.RowDefinitions.Add(new RowDefinition { MinHeight = 34 });
@@ -745,14 +773,14 @@ class SectionsView
         {
             FillYears();
             year.IsDropDownOpen = true;
-        }, 11.5);
+        }, 11.5 * Scale);
         since.FontFamily = (FontFamily)Application.Current.FindResource("TextFont");
-        (since.Width, since.Padding) = (double.NaN, new Thickness(3, 0, 3, 0));
+        (since.Width, since.Height, since.Padding) = (double.NaN, 26 + Drop * 2, new Thickness(3, 0, 3, 0));
         since.SetResourceReference(Control.ForegroundProperty, "NoteSub");
         var sinceArea = new Grid { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 4, 2, 0), Children = { year, since } };
 
-        var left = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold };
-        var pill = new Border { CornerRadius = new CornerRadius(9), Padding = new Thickness(7, 1, 7, 2), Margin = new Thickness(0, 7, 0, 0), VerticalAlignment = VerticalAlignment.Top, Child = left };
+        var left = new TextBlock { FontSize = 12 * Scale, FontWeight = FontWeights.SemiBold };
+        var pill = new Border { CornerRadius = new CornerRadius(9), Padding = new Thickness(7, 1, 7, 2), Margin = new Thickness(0, 7, 0, 3), VerticalAlignment = VerticalAlignment.Top, Child = left };
 
         bool filling = false;
         void FillYears()
@@ -801,11 +829,17 @@ class SectionsView
         row.SizeChanged += (_, e) =>
         {
             if (!e.WidthChanged) return;
-            bool narrow = row.ActualWidth < 270;
+            bool narrow = row.ActualWidth < 270 * Scale;
             Grid.SetRow(text, narrow ? 1 : 0);
             Grid.SetColumn(text, narrow ? 0 : 1);
-            Grid.SetColumnSpan(text, narrow ? 5 : 1);
-            text.Margin = narrow ? new Thickness(4, -4, 8, 4) : new Thickness(0, 5, 0, 5);
+            // 글자를 아주 크게 하면 주년과 D-day가 날짜 옆에 함께 들어가지 않아 주년을 둘째 줄로 내린다.
+            bool tight = row.ActualWidth < 175 * Scale;
+            Grid.SetRow(sinceArea, tight ? 1 : 0);
+            Grid.SetColumnSpan(sinceArea, tight ? 3 : 1);
+            sinceArea.HorizontalAlignment = HorizontalAlignment.Right;
+            sinceArea.Margin = tight ? new Thickness(0, -4, 8, 0) : new Thickness(0, 4, 2, 0);
+            Grid.SetColumnSpan(text, tight ? 2 : narrow ? 5 : 1);
+            text.Margin = narrow ? new Thickness(4, -4, 8, 4) : new Thickness(0, 5 + Lower, 0, 5);
         };
 
         row.Children.Add(dates);
@@ -829,22 +863,22 @@ class SectionsView
     // ---- 공통 부품 ----
 
     /// <summary>글이 여러 줄이어도 첫 줄 옆에 놓이게 한다.</summary>
-    static T FirstLine<T>(T element) where T : FrameworkElement
+    T FirstLine<T>(T element) where T : FrameworkElement
     {
         element.VerticalAlignment = VerticalAlignment.Top;
-        element.Margin = element is RichField ? new Thickness(0, 5, 0, 5) : new Thickness(0, 4, 0, 0);
+        element.Margin = element is RichField ? new Thickness(0, 5 + Lower, 0, 5) : new Thickness(0, 4 + Drop, 0, 0);
         return element;
     }
 
-    static TextBlock Label(string text, double size, string color)
+    TextBlock Label(string text, double size, string color)
     {
-        var t = new TextBlock { Text = text, FontSize = size, VerticalAlignment = VerticalAlignment.Center };
+        var t = new TextBlock { Text = text, FontSize = size * Scale, VerticalAlignment = VerticalAlignment.Center };
         t.SetResourceReference(TextBlock.ForegroundProperty, color);
         return t;
     }
 
     /// <summary>서식을 살려 보여 주기만 하는 글.</summary>
-    static TextBlock RichText(RichLine line, string color)
+    TextBlock RichText(RichLine line, string color)
     {
         var text = Label("", 13, color);
         text.TextWrapping = TextWrapping.Wrap;
@@ -860,7 +894,7 @@ class SectionsView
 
     UIElement Section(string block, string title, IEnumerable<Button> buttons, UIElement content, UIElement? beside = null)
     {
-        var name = new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        var name = new TextBlock { Text = title, FontSize = 13.5 * Scale, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         name.SetResourceReference(TextBlock.ForegroundProperty, "NoteAccent");
         var grip = new TextBlock { Text = "\uE76F", FontFamily = (FontFamily)Application.Current.FindResource("Icons"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 6, 0) };
         grip.SetResourceReference(TextBlock.ForegroundProperty, "NoteAccent");
@@ -870,7 +904,7 @@ class SectionsView
         foreach (var b in buttons) right.Children.Add(b);
         var header = new Grid
         {
-            Height = 32, Margin = new Thickness(1, 0, 0, 0), Background = Brushes.Transparent, Cursor = Cursors.SizeAll,
+            Height = Math.Max(32, 22 * Scale), Margin = new Thickness(1, 0, 0, 0), Background = Brushes.Transparent, Cursor = Cursors.SizeAll,
             ToolTip = "끌어서 전체 이동", Children = { left, right },
         };
         right.Cursor = Cursors.Arrow;
@@ -914,7 +948,7 @@ class SectionsView
 
     RichField Field(RichLine line, string name, Action? enter)
     {
-        var t = new RichField(line.GetSpans()) { Style = (Style)Application.Current.FindResource("NoteRichField"), Tag = name };
+        var t = new RichField(line.GetSpans()) { Style = (Style)Application.Current.FindResource("NoteRichField"), Tag = name, FontSize = 13 * Scale };
         AutomationProperties.SetName(t, name);
         t.TextChanged += (_, _) => { line.SetSpans(t.GetSpans()); Changed(); };
         if (enter != null) t.KeyDown += (_, e) => { if (e.Key == Key.Enter) { enter(); e.Handled = true; } };
@@ -927,17 +961,17 @@ class SectionsView
         row.Children.OfType<RichField>().First().Focus();
     });
 
-    static ComboBox Combo(string name, IEnumerable<int> values, string format, int selected)
+    ComboBox Combo(string name, IEnumerable<int> values, string format, int selected)
     {
-        var c = new ComboBox { Style = (Style)Application.Current.FindResource("NoteCombo"), Tag = name };
+        var c = new ComboBox { Style = (Style)Application.Current.FindResource("NoteCombo"), Tag = name, FontSize = 13 * Scale };
         AutomationProperties.SetName(c, name);
         Fill(c, values, format, selected);
         return c;
     }
 
-    static ComboBox DateCombo(string name, string hint)
+    ComboBox DateCombo(string name, string hint)
     {
-        var c = new ComboBox { Style = (Style)Application.Current.FindResource("DateCombo"), Tag = hint };
+        var c = new ComboBox { Style = (Style)Application.Current.FindResource("DateCombo"), Tag = hint, FontSize = 13 * Scale, MinHeight = 28 + Drop * 2 };
         AutomationProperties.SetName(c, name);
         return c;
     }

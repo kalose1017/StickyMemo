@@ -29,12 +29,8 @@ static class Native
         public int Size; public IntPtr Hwnd; public uint Callback; public uint Edge; public RECT Rc; public IntPtr LParam;
     }
 
-    public delegate void WinEventProc(IntPtr hook, uint ev, IntPtr hwnd, int obj, int child, uint thread, uint time);
     public delegate bool EnumProc(IntPtr hwnd, IntPtr lParam);
 
-    [DllImport("user32.dll")] public static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr mod, WinEventProc proc, uint pid, uint tid, uint flags);
-    [DllImport("user32.dll")] public static extern bool UnhookWinEvent(IntPtr hook);
-    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int pid);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);

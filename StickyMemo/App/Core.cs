@@ -27,6 +27,7 @@ static class Core
 
     public static Settings Settings => Store.Data.Settings;
     public static List<Note> Notes => Store.Data.Notes;
+    public static List<Note> Trash => Store.Data.Trash;
 
     public static void Init(string dir, string? importFrom = null, string? renamedFrom = null)
     {
@@ -39,14 +40,14 @@ static class Core
         // PC를 켜 둔 채 날짜가 바뀌면 남은 날을 다시 센다.
         var day = Today();
         var dayTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
-        dayTimer.Tick += (_, _) => { if (Today() != day) { day = Today(); NewDay(); } };
+        dayTimer.Tick += (_, _) => { if (Today() != day) { day = Today(); NewDay(); PurgeTrash(); } };
         dayTimer.Start();
+        PurgeTrash();
         Theme.Apply(Settings.Theme);
         SystemEvents.UserPreferenceChanged += (_, _) => Application.Current?.Dispatcher.BeginInvoke(() =>
         {
             if (Settings.Theme == "System") ApplyTheme();
         });
-        SourceTracker.Start();
         if (warning != null) Alert(warning);
     }
 
@@ -55,7 +56,6 @@ static class Core
         foreach (var note in Notes.Where(n => n.IsOpen).ToList()) OpenNote(note, activate: !startup);
         if (Notes.Count == 0 && !startup) NewNote(null);
         else if (Settings.ListOpen || (Windows.Count == 0 && !startup)) ShowList();
-        ExitIfIdle();
     }
 
     // ---- 저장 ----
@@ -103,7 +103,6 @@ static class Core
         }
         Notes.Add(note);
         var window = OpenNote(note);
-        if (Settings.CaptureSource) window.AttachBrowserSource();
         NotifyChanged();
         return window;
     }
@@ -129,7 +128,6 @@ static class Core
         window.Note.IsOpen = false;
         if (window.Note.IsEmpty) Notes.Remove(window.Note); // 빈 메모는 남기지 않는다.
         NotifyChanged();
-        ExitIfIdle();
     }
 
     public static void DeleteNote(Note note, Window owner)
@@ -140,9 +138,78 @@ static class Core
             if (dialog.ShowDialog() != true) return;
             if (dialog.DontAskAgain) Settings.ConfirmDelete = false;
         }
+        Rect near = new(owner.Left, owner.Top, owner.ActualWidth, owner.ActualHeight);
+        bool wasOpen = Windows.TryGetValue(note.Id, out var w);
+        w?.CommitText();
+        bool empty = note.IsEmpty;
         Notes.Remove(note);
-        if (Windows.TryGetValue(note.Id, out var w)) w.Close();
-        foreach (var image in note.Images) Store.DeleteImageFile(image);
+        w?.Close();
+        if (empty) { NotifyChanged(); return; } // 빈 메모는 휴지통에 남기지 않는다.
+        note.Deleted = DateTime.Now;
+        Trash.Insert(0, note);
+        NotifyChanged();
+        ToastWindow.Show(near, "휴지통으로 옮겼습니다.", "되돌리기", () => RestoreNote(note, wasOpen));
+    }
+
+    // ---- 휴지통 ----
+
+    internal const int TrashDays = 30;
+
+    /// <summary>완전히 지워질 때까지 남은 날.</summary>
+    internal static int DaysLeft(Note note) => Math.Max(0, TrashDays - (Today() - (note.Deleted ?? Today()).Date).Days);
+
+    public static void RestoreNote(Note note, bool open)
+    {
+        if (!Trash.Remove(note)) return;
+        note.Deleted = null;
+        Notes.Add(note);
+        NotifyChanged();
+        if (open) OpenNote(note);
+    }
+
+    /// <summary>휴지통의 메모를 이미지까지 완전히 지운다.</summary>
+    public static void Purge(IEnumerable<Note> notes)
+    {
+        foreach (var note in notes.ToList())
+        {
+            if (!Trash.Remove(note)) continue;
+            foreach (var image in note.Images) Store.DeleteImageFile(image);
+        }
+        NotifyChanged();
+    }
+
+    static void PurgeTrash()
+    {
+        var old = Trash.Where(n => DaysLeft(n) == 0).ToList();
+        if (old.Count > 0) Purge(old);
+    }
+
+    // ---- 백업에서 가져오기 ----
+
+    /// <summary>가져온 메모로 전부 바꾸거나 지금 메모에 더한다. 저장하지 못하면 원래대로 두고 예외를 던진다.</summary>
+    internal static void TakeIn(StoreData data, bool replace)
+    {
+        var old = Store.Data;
+        if (!replace)
+        {
+            var ids = data.Notes.Select(n => n.Id).ToHashSet();
+            var restored = Trash.Where(n => ids.Contains(n.Id)).ToList(); // 지금 휴지통에 있는 메모를 백업에서 다시 가져왔다.
+            foreach (var n in data.Notes) n.IsOpen = false; // 창이 한꺼번에 쏟아지지 않게 목록에만 더한다.
+            var merged = new StoreData { Settings = Settings, Notes = Notes.Concat(data.Notes).ToList(), Trash = Trash.Except(restored).Concat(data.Trash).OrderByDescending(n => n.Deleted).ToList() };
+            Store.Replace(merged);
+            foreach (var image in restored.SelectMany(n => n.Images)) Store.DeleteImageFile(image);
+            NotifyChanged();
+            return;
+        }
+        // 이 PC에만 맞는 값은 그대로 둔다.
+        (data.Settings.StartupApplied, data.Settings.ListOpen, data.Settings.ListDocked) = (Settings.StartupApplied, Settings.ListOpen, Settings.ListDocked);
+        (data.Settings.ListLeft, data.Settings.ListTop, data.Settings.ListWidth, data.Settings.ListHeight) = (Settings.ListLeft, Settings.ListTop, Settings.ListWidth, Settings.ListHeight);
+        Store.Replace(data);
+        foreach (var w in Windows.Values.ToList()) w.Close();
+        foreach (var image in old.Notes.Concat(old.Trash).SelectMany(n => n.Images)) Store.DeleteImageFile(image);
+        PurgeTrash();
+        ApplyTheme();
+        foreach (var note in Notes.Where(n => n.IsOpen).ToList()) OpenNote(note, activate: false);
         NotifyChanged();
     }
 
@@ -173,14 +240,15 @@ static class Core
         if (Exiting) return;
         Settings.ListOpen = false;
         MarkDirty();
-        ExitIfIdle();
     }
 
-    static void ExitIfIdle()
+    // 창을 모두 닫아도 시계 옆 아이콘으로 다시 열 수 있도록 끝내지 않는다. 끝낼 때는 ExitApp을 쓴다.
+
+    public static void HideAll() { foreach (var w in Windows.Values.ToList()) w.Hide(); }
+
+    public static void ShowAll()
     {
-        if (Exiting || Windows.Count > 0 || List != null) return;
-        PrepareExit();
-        Application.Current.Shutdown();
+        foreach (var w in Windows.Values.ToList()) Bring(w);
     }
 
     /// <summary>열린 메모 상태를 유지한 채 저장한다. 다음 실행 때 같은 메모가 다시 열린다.</summary>
@@ -200,6 +268,7 @@ static class Core
 
     static void Bring(Window window)
     {
+        if (!window.IsVisible) window.Show(); // 트레이 메뉴에서 숨긴 메모
         if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
         Native.EnsureOnScreen(window);
         // Activate만으로는 다른 앱 창 뒤에 남을 수 있어, 잠깐 항상 위로 올렸다가 원래 상태로 돌린다.
