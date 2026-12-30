@@ -2,7 +2,7 @@
 
 바탕 화면에 띄워 두는 Windows용 스티커 메모 앱입니다. 글뿐 아니라 작업 항목, 일정표, 이미지, 그림을 메모 하나에 함께 담을 수 있습니다.
 
-**[⬇ StickyMemo 1.1 다운로드 (zip, 약 54MB)](https://github.com/kalose1017/StickyMemo/releases/download/v1.1/StickyMemo_1.1.zip)**
+**[⬇ StickyMemo 1.1 다운로드 (zip, 약 54MB)](https://github.com/kalose1017/StickyMemo/raw/main/StickyMemo/%EB%B0%B0%ED%8F%AC/StickyMemo_1.1.zip)**
 
 <p align="center">
   <img src="StickyMemo/Guide/images/overview.png" width="300" alt="작업 항목과 일정표가 있는 메모">
@@ -23,7 +23,7 @@
 
 64비트 Windows 10 또는 Windows 11이 필요합니다. 배포용 zip에는 필요한 것이 모두 들어 있어 .NET을 따로 설치하지 않아도 됩니다.
 
-1. [StickyMemo_1.1.zip](https://github.com/kalose1017/StickyMemo/releases/download/v1.1/StickyMemo_1.1.zip)을 클릭해 내려받습니다. 이전 버전은 [Releases](https://github.com/kalose1017/StickyMemo/releases)에 있습니다.
+1. [StickyMemo_1.1.zip](https://github.com/kalose1017/StickyMemo/raw/main/StickyMemo/%EB%B0%B0%ED%8F%AC/StickyMemo_1.1.zip)을 클릭해 내려받습니다. 이전 버전은 [배포 폴더](https://github.com/kalose1017/StickyMemo/tree/main/StickyMemo/%EB%B0%B0%ED%8F%AC)에 있습니다.
 2. 압축을 풀고 폴더를 계속 둘 곳으로 옮깁니다. 압축 파일 안에서 바로 실행하지 마세요.
 3. `StickyMemo.exe`를 실행합니다.
 

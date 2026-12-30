@@ -4,9 +4,10 @@ obj/
 .vs/
 *.user
 
-# 실행 파일과 배포 파일은 GitHub Releases에 올린다
+# 실행 파일은 올리지 않고, 배포 폴더의 zip만 올린다
 Release/
 *.exe
 *.zip
+!StickyMemo/배포/*.zip
 publish/
 test-output/
