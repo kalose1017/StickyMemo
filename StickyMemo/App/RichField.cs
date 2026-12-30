@@ -1,10 +1,11 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
+using System.Windows.Input;
 
 namespace StickyMemo;
 
-/// <summary>작업과 일정에 쓰는 한 문단짜리 서식 입력 칸. 길면 줄이 바뀌며 높이가 늘어난다.</summary>
+/// <summary>작업, 일정, 기념일에 쓰는 서식 입력 칸. 길거나 Alt+Enter로 줄을 나누면 높이가 늘어난다.</summary>
 public class RichField : RichTextBox
 {
     public static readonly DependencyProperty IsEmptyProperty =
@@ -25,14 +26,52 @@ public class RichField : RichTextBox
         TextChanged += (_, _) => UpdateEmpty();
         DataObject.AddPastingHandler(this, (_, e) =>
         {
-            // 외부 서식과 이미지는 받지 않고, 여러 줄은 한 줄로 잇는다.
-            if (e.SourceDataObject.GetData(DataFormats.UnicodeText, true) is not string text) { e.CancelCommand(); return; }
-            e.DataObject = new DataObject(DataFormats.UnicodeText, OneLine(text));
-            e.FormatToApply = DataFormats.UnicodeText;
+            // 외부 서식과 이미지는 받지 않고 글만 넣는다. 나뉜 줄은 그대로 둔다.
+            var text = e.SourceDataObject.GetData(DataFormats.UnicodeText, true) as string;
+            if (text != null && e.IsDragDrop) // 끌어 놓을 때는 놓일 자리를 여기서 알 수 없어 한 줄로 잇는다.
+            {
+                e.DataObject = new DataObject(DataFormats.UnicodeText, Lines(text).Replace('\n', ' '));
+                e.FormatToApply = DataFormats.UnicodeText;
+                return;
+            }
+            e.CancelCommand();
+            if (text != null) InsertText(text);
         });
     }
 
-    static string OneLine(string text) => string.Join(" ", text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries));
+    static string Lines(string text) => text.Replace("\r\n", "\n").Replace('\r', '\n').Trim('\n');
+
+    protected override void OnPreviewKeyDown(KeyEventArgs e)
+    {
+        // Enter만 누르면 다음 작업이 추가되므로, 같은 칸에서 줄을 바꿀 때는 Alt나 Shift를 함께 누른다.
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (key == Key.Enter && Keyboard.Modifiers is (ModifierKeys.Alt or ModifierKeys.Shift))
+        {
+            InsertText("\n");
+            e.Handled = true;
+            return;
+        }
+        base.OnPreviewKeyDown(e);
+    }
+
+    /// <summary>선택한 글을 바꾸거나 커서 자리에 글을 넣는다. 줄바꿈도 그대로 넣는다.</summary>
+    internal void InsertText(string text)
+    {
+        var lines = (text == "\n" ? text : Lines(text)).Split('\n');
+        BeginChange();
+        try
+        {
+            for (int i = 0; i < lines.Length; i++)
+            {
+                if (i > 0) CaretPosition = CaretPosition.InsertLineBreak();
+                else if (!Selection.IsEmpty) Selection.Text = "";
+                if (lines[i] == "") continue;
+                Selection.Text = lines[i];
+                CaretPosition = Selection.End;
+            }
+        }
+        finally { EndChange(); }
+    }
 
     void UpdateEmpty() => IsEmpty = Text == "";
 
@@ -51,7 +90,7 @@ public class RichField : RichTextBox
         set
         {
             BeginChange();
-            try { SetSpans(new List<Span> { new() { Text = OneLine(value) } }); }
+            try { SetSpans(new List<Span> { new() { Text = Lines(value) } }); }
             finally { EndChange(); }
         }
     }

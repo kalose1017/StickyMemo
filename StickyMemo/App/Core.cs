@@ -21,6 +21,8 @@ static class Core
     public static Action<string> Alert = text => MessageBox.Show(text, "StickyMemo");
 
     static DispatcherTimer _saveTimer = null!;
+    internal static Func<DateTime> Today = () => DateTime.Today; // 테스트에서 날짜를 바꿔 본다.
+    internal static void NewDay() { foreach (var w in Windows.Values) w.Sections.NewDay(); }
     static bool _dirty, _saveFailed;
 
     public static Settings Settings => Store.Data.Settings;
@@ -34,6 +36,11 @@ static class Core
         var warning = Store.Load();
         _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _saveTimer.Tick += (_, _) => Flush();
+        // PC를 켜 둔 채 날짜가 바뀌면 남은 날을 다시 센다.
+        var day = Today();
+        var dayTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+        dayTimer.Tick += (_, _) => { if (Today() != day) { day = Today(); NewDay(); } };
+        dayTimer.Start();
         Theme.Apply(Settings.Theme);
         SystemEvents.UserPreferenceChanged += (_, _) => Application.Current?.Dispatcher.BeginInvoke(() =>
         {

@@ -46,6 +46,8 @@
           <RowDefinition Height="Auto"/>
           <RowDefinition Height="Auto"/>
           <RowDefinition Height="Auto"/>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="Auto"/>
           <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
@@ -115,15 +117,19 @@
           <Canvas x:Name="Board4" VerticalAlignment="Top" Margin="8"/>
         </ScrollViewer>
         <ScrollViewer Grid.Row="6" x:Name="ScheduleScroll" VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="Collapsed"/>
-        <ScrollViewer Grid.Row="7" x:Name="Zone2" VerticalScrollBarVisibility="Auto" Margin="4,0" Visibility="Collapsed" Focusable="False">
+        <ScrollViewer Grid.Row="7" x:Name="Zone5" VerticalScrollBarVisibility="Auto" Margin="4,0" Visibility="Collapsed" Focusable="False">
+          <Canvas x:Name="Board5" VerticalAlignment="Top" Margin="8"/>
+        </ScrollViewer>
+        <ScrollViewer Grid.Row="8" x:Name="AnniversaryScroll" VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="Collapsed"/>
+        <ScrollViewer Grid.Row="9" x:Name="Zone2" VerticalScrollBarVisibility="Auto" Margin="4,0" Visibility="Collapsed" Focusable="False">
           <Canvas x:Name="Board2" VerticalAlignment="Top" Margin="8"/>
         </ScrollViewer>
         <!-- 남는 공간. 클릭하면 본문 끝에 이어 쓴다 -->
-        <Border x:Name="Blank" Grid.Row="8" Background="Transparent" Cursor="IBeam" MouseLeftButtonDown="Blank_MouseDown"/>
+        <Border x:Name="Blank" Grid.Row="10" Background="Transparent" Cursor="IBeam" MouseLeftButtonDown="Blank_MouseDown"/>
         <!-- 자유 배치 이미지. 바탕이 없어서 빈 곳의 클릭은 아래 글로 전달된다 -->
-        <Canvas x:Name="FreeBoard" Grid.Row="1" Grid.RowSpan="8" Margin="12,0"/>
+        <Canvas x:Name="FreeBoard" Grid.Row="1" Grid.RowSpan="10" Margin="12,0"/>
 
-        <Canvas x:Name="DragBoard" Grid.RowSpan="9" IsHitTestVisible="False" ClipToBounds="True"/>
+        <Canvas x:Name="DragBoard" Grid.RowSpan="11" IsHitTestVisible="False" ClipToBounds="True"/>
       </Grid>
       </Grid>
 
@@ -145,6 +151,7 @@
             <Button Style="{StaticResource Tool}" Content="&#xE722;" ToolTip="화면 캡처 (Ctrl+Shift+S)" Click="Capture_Click"/>
             <Button Style="{StaticResource Tool}" Content="&#xE9D5;" ToolTip="작업 항목 넣기" Click="Tasks_Click"/>
             <Button Style="{StaticResource Tool}" Content="&#xE787;" ToolTip="일정표 넣기" Click="Schedule_Click"/>
+            <Button Style="{StaticResource Tool}" Content="&#xEB51;" ToolTip="기념일 넣기" Click="Anniversary_Click"/>
           </UniformGrid>
         </Border>
       </Grid>

@@ -116,6 +116,23 @@ public class ScheduleYear
     public void Sort() => Items = Items.OrderBy(i => i.Start(Year) ?? DateTime.MaxValue).ThenBy(i => i.End ?? DateTime.MinValue).ToList();
 }
 
+/// <summary>매년 돌아오는 기념일. 월이나 일이 0이면 아직 고르지 않은 것이다.</summary>
+public class Anniversary : RichLine
+{
+    public int Month { get; set; }
+    public int Day { get; set; }
+    public int StartYear { get; set; } // 0이면 몇 주년인지 표시하지 않는다.
+
+    /// <summary>오늘이거나 앞으로 가장 먼저 오는 날. 2월 29일은 윤년이 아니면 2월 28일로 본다.</summary>
+    public DateTime? Next(DateTime today)
+    {
+        if (Month == 0 || Day == 0) return null;
+        DateTime In(int year) => new(year, Month, Math.Min(Day, DateTime.DaysInMonth(year, Month)));
+        var next = In(Math.Max(today.Year, StartYear));
+        return next < today.Date ? In(next.Year + 1) : next;
+    }
+}
+
 public class SourceInfo
 {
     public string Title { get; set; } = "";
@@ -142,20 +159,23 @@ public class Note
     public List<TaskItem>? Tasks { get; set; }           // null이면 작업 항목을 넣지 않은 메모
     public List<DoneTask> Done { get; set; } = new();    // 완료한 작업. 최근에 끝낸 것이 앞에 온다.
     public List<ScheduleYear>? Schedule { get; set; }    // null이면 일정표를 넣지 않은 메모
+    public List<Anniversary>? Anniversaries { get; set; } // null이면 기념일을 넣지 않은 메모
     public bool ScheduleFirst { get; set; }              // 예전 버전의 순서 값. Order가 없을 때만 쓴다.
-    public List<string>? Order { get; set; }             // 본문, 작업 항목, 일정표의 위아래 순서
+    public List<string>? Order { get; set; }             // 본문, 작업 항목, 일정표, 기념일의 위아래 순서
 
     public List<string> Blocks()
     {
-        string[] all = { BlockFlow.Text, BlockFlow.Tasks, BlockFlow.Schedule };
-        if (Order != null && Order.Count == 3 && all.All(Order.Contains)) return Order.ToList();
-        return ScheduleFirst ? new() { all[0], all[2], all[1] } : all.ToList();
+        string[] all = { BlockFlow.Text, BlockFlow.Tasks, BlockFlow.Schedule, BlockFlow.Anniversaries };
+        if (Order != null && Order.Count == 4 && all.All(Order.Contains)) return Order.ToList();
+        // 1.1까지는 기념일이 없었다. 그때 정한 순서 뒤에 붙인다.
+        if (Order != null && Order.Count == 3 && all[..3].All(Order.Contains)) return Order.Append(all[3]).ToList();
+        return ScheduleFirst ? new() { all[0], all[2], all[1], all[3] } : all.ToList();
     }
 
     [JsonIgnore]
     public string PlainText => Title == "" ? BodyText : Title + "\n" + BodyText;
 
-    /// <summary>제목을 뺀 본문, 작업, 일정.</summary>
+    /// <summary>제목을 뺀 본문, 작업, 일정, 기념일.</summary>
     [JsonIgnore]
     public string BodyText
     {
@@ -174,6 +194,8 @@ public class Note
                 sb.Append($"\n{y.Year}년");
                 foreach (var i in y.Items) sb.Append($"\n{i.DateText(y.Year)} {i.Text}".Replace("\n ", "\n"));
             }
+            if (Anniversaries?.Count > 0) sb.Append("\n기념일");
+            foreach (var a in Anniversaries ?? new()) sb.Append($"\n{(a.Month > 0 && a.Day > 0 ? $"{a.Month}월 {a.Day}일 " : "")}{a.Text}");
             return sb.ToString();
         }
     }
@@ -183,7 +205,7 @@ public class Note
     public string DoneText => string.Concat(Done.Select(d => $"\n완료: {d.Text}"));
 
     [JsonIgnore]
-    public bool IsEmpty => string.IsNullOrWhiteSpace(Title) && Images.Count == 0 && Tasks == null && Schedule == null && Body.All(p => p.Spans.All(s => string.IsNullOrWhiteSpace(s.Text)));
+    public bool IsEmpty => string.IsNullOrWhiteSpace(Title) && Images.Count == 0 && Tasks == null && Schedule == null && Anniversaries == null && Body.All(p => p.Spans.All(s => string.IsNullOrWhiteSpace(s.Text)));
 
     public bool Matches(string query) =>
         query.Split(' ', StringSplitOptions.RemoveEmptyEntries).All(word =>

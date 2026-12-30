@@ -47,7 +47,7 @@ public partial class NoteWindow : Window
         Pictures.Changed += () => { note.Modified = DateTime.Now; Core.NotifyChanged(); QueueGrow(); };
         Root.SizeChanged += (_, _) => Pictures.Arrange();
         FreeBoard.SizeChanged += (_, _) => Pictures.Arrange();
-        foreach (var e in new FrameworkElement[] { Body, Bar, Board0, Board1, Board2, Board4, TaskScroll, ScheduleScroll }) e.SizeChanged += (_, _) => LimitSections();
+        foreach (var e in new FrameworkElement[] { Body, Bar, Board0, Board1, Board2, Board4, Board5, TaskScroll, ScheduleScroll, AnniversaryScroll }) e.SizeChanged += (_, _) => LimitSections();
         ShowImages();
         ShowSource();
         UpdateHintAndTitle();
@@ -224,11 +224,12 @@ public partial class NoteWindow : Window
 
     void Tasks_Click(object s, RoutedEventArgs e) => Sections.InsertTasks();
     void Schedule_Click(object s, RoutedEventArgs e) => Sections.InsertSchedule();
+    void Anniversary_Click(object s, RoutedEventArgs e) => Sections.InsertAnniversaries();
 
     const double MinTextHeight = 60;
 
     static double Natural(ScrollViewer host) => host.Visibility == Visibility.Visible && host.Content is UIElement e ? e.DesiredSize.Height : 0;
-    double SectionsHeight => Natural(TaskScroll) + Natural(ScheduleScroll);
+    double SectionsHeight => Natural(TaskScroll) + Natural(ScheduleScroll) + Natural(AnniversaryScroll);
 
     /// <summary>본문이 다 보이는 데 필요한 높이. 비어 있으면 한 줄이다.</summary>
     double TextNeed => Math.Max(20, Editor.ExtentHeight) + Editor.Padding.Top + Editor.Padding.Bottom;
@@ -249,7 +250,7 @@ public partial class NoteWindow : Window
         double total = SectionsHeight + BlockFlow.GapZones.Sum(Pictures.ZoneHeight);
         double k = total > room ? room / total : 1;
         TextHost.MaxHeight = all - Math.Min(total, room); // 긴 본문은 남은 자리 안에서 스크롤한다.
-        foreach (var host in new[] { TaskScroll, ScheduleScroll }) host.MaxHeight = k < 1 ? Natural(host) * k : double.PositiveInfinity;
+        foreach (var host in new[] { TaskScroll, ScheduleScroll, AnniversaryScroll }) host.MaxHeight = k < 1 ? Natural(host) * k : double.PositiveInfinity;
         foreach (int zone in BlockFlow.GapZones) Pictures.Scroll(zone).MaxHeight = k < 1 ? Pictures.ZoneHeight(zone) * k : double.PositiveInfinity;
     }
 
@@ -258,7 +259,7 @@ public partial class NoteWindow : Window
     /// <summary>이미지, 작업, 일정이 잘리지 않도록 창을 늘린다. 화면 높이를 넘으면 그때부터 스크롤한다.</summary>
     void GrowToFit()
     {
-        if (!_ready || WindowState != WindowState.Normal || (Note.Tasks == null && Note.Schedule == null && Note.Images.Count == 0)) return;
+        if (!_ready || WindowState != WindowState.Normal || (Note.Tasks == null && Note.Schedule == null && Note.Anniversaries == null && Note.Images.Count == 0)) return;
         double need = NeededHeight();
         if (need <= ActualHeight) return;
         var area = Native.WorkArea(this);

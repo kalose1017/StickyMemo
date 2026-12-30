@@ -6,15 +6,15 @@ using System.Windows.Media;
 namespace StickyMemo;
 
 /// <summary>
-/// 본문, 작업 항목, 일정표의 위아래 순서를 관리한다.
-/// 메모는 [이미지 자리 0] 블록 [이미지 자리 1] 블록 [이미지 자리 2] 블록 [이미지 자리 3] 순서로 쌓인다.
+/// 본문, 작업 항목, 일정표, 기념일의 위아래 순서를 관리한다.
+/// 메모는 이미지 자리와 블록이 번갈아 쌓이고, 이미지 자리로 시작해 이미지 자리로 끝난다.
 /// </summary>
 class BlockFlow
 {
-    public const string Text = "Text", Tasks = "Tasks", Schedule = "Schedule";
+    public const string Text = "Text", Tasks = "Tasks", Schedule = "Schedule", Anniversaries = "Anniversaries";
 
     /// <summary>이미지 자리 순서대로 적은 NoteImage.Zone 값. 예전에 저장한 메모와 맞추느라 순서대로가 아니다.</summary>
-    public static readonly int[] GapZones = { 0, 1, 4, 2 };
+    public static readonly int[] GapZones = { 0, 1, 4, 5, 2 };
 
     readonly NoteWindow _w;
     public event Action? Changed;
@@ -23,14 +23,14 @@ class BlockFlow
 
     Note Note => _w.Note;
 
-    public FrameworkElement Host(string block) => block switch { Tasks => _w.TaskScroll, Schedule => _w.ScheduleScroll, _ => _w.TextHost };
+    public FrameworkElement Host(string block) => block switch { Tasks => _w.TaskScroll, Schedule => _w.ScheduleScroll, Anniversaries => _w.AnniversaryScroll, _ => _w.TextHost };
 
-    public bool IsShown(string block) => block switch { Tasks => Note.Tasks != null, Schedule => Note.Schedule != null, _ => true };
+    public bool IsShown(string block) => block switch { Tasks => Note.Tasks != null, Schedule => Note.Schedule != null, Anniversaries => Note.Anniversaries != null, _ => true };
 
     public void Apply()
     {
         var order = Note.Blocks();
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < order.Count; i++)
         {
             Grid.SetRow(Host(order[i]), 2 + i * 2);
         }
@@ -41,8 +41,9 @@ class BlockFlow
 
     List<string> Tokens()
     {
-        var order = Note.Blocks();
-        return new() { "0", order[0], "1", order[1], "4", order[2], "2" };
+        var tokens = new List<string> { $"{GapZones[0]}" };
+        foreach (var block in Note.Blocks()) { tokens.Add(block); tokens.Add($"{GapZones[tokens.Count / 2]}"); }
+        return tokens;
     }
 
     bool IsSolid(string token) => int.TryParse(token, out int zone) ? Note.Images.Any(i => i.Zone == zone) : IsShown(token);
@@ -62,7 +63,7 @@ class BlockFlow
         _w.Pictures.Freeze();
         var order = new List<string>();
         var moved = new List<(NoteImage Image, int Zone, double Shift)>();
-        var bottoms = new double[4];
+        var bottoms = new double[GapZones.Length];
         foreach (var token in tokens)
         {
             if (!int.TryParse(token, out int zone)) { order.Add(token); continue; }

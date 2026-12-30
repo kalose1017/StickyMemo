@@ -182,7 +182,7 @@ static class Program
         Click(w, "작업 항목 전체 삭제"); Pump();
         Check("작업 항목 전체 삭제", n.Tasks == null && !w.TaskScroll.IsVisible && w.ScheduleScroll.IsVisible);
         Click(w, "작업 항목 넣기"); Pump();
-        Check("나중에 넣은 항목이 아래로", n.Blocks().SequenceEqual(new[] { "Text", "Schedule", "Tasks" }) && w.TaskScroll.TranslatePoint(new Point(), w.Root).Y > w.ScheduleScroll.TranslatePoint(new Point(), w.Root).Y);
+        Check("나중에 넣은 항목이 아래로", n.Blocks().Where(b => b != "Anniversaries").SequenceEqual(new[] { "Text", "Schedule", "Tasks" }) && w.TaskScroll.TranslatePoint(new Point(), w.Root).Y > w.ScheduleScroll.TranslatePoint(new Point(), w.Root).Y);
         Core.DeleteNote(n, w);
         Core.Settings.ConfirmDelete = true;
     }
@@ -190,8 +190,8 @@ static class Program
     static void TestBlocks(string output, string dir)
     {
         // 예전 버전의 순서와 이미지 자리는 화면에서 같은 뜻이어야 한다.
-        Check("예전 순서 읽기", new Note().Blocks().SequenceEqual(new[] { "Text", "Tasks", "Schedule" }) && new Note { ScheduleFirst = true }.Blocks().SequenceEqual(new[] { "Text", "Schedule", "Tasks" })
-            && new Note { Order = new() { "Text", "Text", "Tasks" } }.Blocks().Distinct().Count() == 3);
+        Check("예전 순서 읽기", new Note().Blocks().SequenceEqual(new[] { "Text", "Tasks", "Schedule", "Anniversaries" }) && new Note { ScheduleFirst = true }.Blocks().SequenceEqual(new[] { "Text", "Schedule", "Tasks", "Anniversaries" })
+            && new Note { Order = new() { "Text", "Text", "Tasks" } }.Blocks().Distinct().Count() == 4);
 
         var w = Core.NewNote(null);
         var n = w.Note;
@@ -212,7 +212,7 @@ static class Program
         var red = Add(Colors.IndianRed, 1);   // 본문과 작업 사이
         var blue = Add(Colors.SteelBlue, 4);  // 작업과 일정 사이
         double Y(FrameworkElement e, double part = 0.5) => e.TranslatePoint(new Point(0, e.ActualHeight * part), w.Root).Y;
-        double ImageY(NoteImage i) => (i.Zone switch { 0 => w.Board0, 1 => w.Board1, 2 => w.Board2, _ => w.Board4 }).TranslatePoint(new Point(0, i.Y + i.Height / 2), w.Root).Y;
+        double ImageY(NoteImage i) => (i.Zone switch { 0 => w.Board0, 1 => w.Board1, 2 => w.Board2, 5 => w.Board5, _ => w.Board4 }).TranslatePoint(new Point(0, i.Y + i.Height / 2), w.Root).Y;
         string Seen()
         {
             Pump(100);
@@ -248,7 +248,7 @@ static class Program
         w.Close(); w = Core.OpenNote(n); Pump(100);
         Expect("다시 열어도 같은 순서", "빨강 글 일정 파랑 작업");
         var s = new Store(dir); s.Load();
-        Check("순서 저장", s.Data.Notes.First(x => x.Id == n.Id).Blocks().SequenceEqual(new[] { "Text", "Schedule", "Tasks" }));
+        Check("순서 저장", s.Data.Notes.First(x => x.Id == n.Id).Blocks().Where(b => b != "Anniversaries").SequenceEqual(new[] { "Text", "Schedule", "Tasks" }));
         Core.Settings.ConfirmDelete = false;
         Core.DeleteNote(n, w);
         Core.Settings.ConfirmDelete = true;
@@ -690,15 +690,22 @@ static class Program
 
         // 작업 항목
         var t = New("작업 항목", "", height: 300);
-        Tasks(t, "자료 조사", "초안 작성", "검토 요청", "최종 제출");
+        Tasks(t, "자료 조사", "초안 작성", "검토 요청\n금요일까지 답 받기", "최종 제출");
         t.Note.Done.AddRange(new DoneTask[] { new() { Text = "주제 정하기", Done = DateTime.Now }, new() { Text = "회의 자료 전달", Done = DateTime.Now.AddDays(-1) }, new() { Text = "견적서 확인", Done = DateTime.Now.AddDays(-1) } });
         t.Note.Tasks![1].SetSpans(new() { new() { Text = "초안", Bold = true }, new() { Text = " 작성" } });
-        t = Reopen(t, 356); Window(t, "tasks");
+        t = Reopen(t, 372); Window(t, "tasks");
         t.Sections.ToggleDone(); Pump(200); Window(t, "done"); t.Sections.ToggleDone();
 
         // 일정표와 연속 일정
         var c = New("연말 계획", "", height: 300);
         Plans(c); c = Reopen(c, 440); Window(c, "schedule");
+
+        // 기념일
+        Core.Today = () => new DateTime(2026, 12, 30);
+        var a = New("가족", "", height: 300);
+        a.Note.Anniversaries = new() { new() { Month = 1, Day = 11, StartYear = 2022, Text = "결혼기념일" }, new() { Month = 3, Day = 2, Text = "엄마 생신" }, new() { Month = 9, Day = 20, StartYear = 2024, Text = "입사일" } };
+        a = Reopen(a, 320); Window(a, "anniversary");
+        Core.Today = () => DateTime.Today;
 
         // 이미지
         var photo = new DrawingVisual();
@@ -739,12 +746,156 @@ static class Program
         Core.Settings.ConfirmDelete = false; foreach (var x in small) Core.DeleteNote(x.Note, x); Core.Settings.ConfirmDelete = true;
 
         // 목록과 설정
-        t.SetColor("Mint"); c.SetColor("Lavender"); g.SetColor("Coral"); f.SetColor("Rose");
+        t.SetColor("Mint"); c.SetColor("Lavender"); g.SetColor("Coral"); f.SetColor("Rose"); a.SetColor("Mono");
         Core.List.Height = 560; Pump(300);
         Core.List.Items.SelectedIndex = -1;
         Window(Core.List, "list");
         Core.List.Height = 624; Core.List.ShowSettings(true); Pump(); Core.List.StartupBox.IsChecked = true; Core.List.SourceBox.IsChecked = true;
         Window(Core.List, "settings");
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] keys);
+
+    /// <summary>이 테스트 창에만 키를 보낸다. 다른 프로그램의 입력에는 영향이 없다.</summary>
+    static void Press(Window w, int virtualKey, int modifier = 0)
+    {
+        if (!w.IsActive) { w.Activate(); Pump(80); }
+        var keys = new byte[256];
+        if (modifier != 0) keys[modifier] = 0x80;
+        SetKeyboardState(keys);
+        var e = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w), Environment.TickCount, KeyInterop.KeyFromVirtualKey(virtualKey)) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+        // Alt와 함께 누른 키는 WPF가 Key.System으로 바꿔 전달한다.
+        if (modifier == 0xA4) typeof(KeyEventArgs).GetMethod("MarkSystem", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(e, null);
+        if (Keyboard.FocusedElement == null) Console.WriteLine("키를 받을 곳이 없음");
+        InputManager.Current.ProcessInput(e);
+        SetKeyboardState(new byte[256]);
+        Pump(80);
+    }
+
+    static void TestLines(string output, string dir)
+    {
+        const int Enter = 0x0D, Shift = 0xA0, Alt = 0xA4; // WPF는 왼쪽과 오른쪽 키를 따로 읽는다.
+        Core.Settings.ConfirmDelete = false;
+        var w = Core.NewNote(null);
+        var n = w.Note;
+        w.TitleBox.Text = "여러 줄"; w.Left = 300; w.Top = 40;
+        Click(w, "작업 항목 넣기"); Pump(200);
+        List<RichField> Fields() => All<RichField>(w.TaskScroll).ToList();
+        var f = Fields()[0];
+        w.Activate(); f.Focus(); Pump();
+        f.Text = "발표 자료 준비"; f.CaretPosition = f.Document.ContentEnd;
+        double one = w.ActualHeight, rowOne = All<Grid>(w.TaskScroll).First(g => g.Tag is TaskItem).ActualHeight;
+        Press(w, Enter, Alt);
+        Check("Alt+Enter는 작업을 늘리지 않고 줄을 나눔", n.Tasks!.Count == 1 && n.Tasks[0].Text == "발표 자료 준비\n", $"{n.Tasks.Count} {n.Tasks[0].Text}");
+        f.InsertText("표지 다시 만들기");
+        Press(w, Enter, Shift); f.InsertText("숫자 확인하기");
+        Check("Shift+Enter도 같음, 이어서 입력", n.Tasks.Count == 1 && n.Tasks[0].Text == "발표 자료 준비\n표지 다시 만들기\n숫자 확인하기", n.Tasks[0].Text);
+        Pump(150);
+        var row = All<Grid>(w.TaskScroll).First(g => g.Tag is TaskItem);
+        Check("줄이 늘어난 만큼 높아지고 잘리지 않음", row.ActualHeight > rowOne + 25 && w.TaskScroll.ScrollableHeight < 1, $"{rowOne} {row.ActualHeight}");
+        Press(w, Enter);
+        Check("Enter는 그대로 다음 작업 추가", n.Tasks.Count == 2);
+        Pump(150);
+        f = Fields()[1]; f.Text = "회의실 예약";
+        f.CaretPosition = f.Document.ContentStart.GetInsertionPosition(LogicalDirection.Forward).GetPositionAtOffset(3)!;
+        f.Focus(); Press(w, Enter, Alt);
+        Check("글 가운데에서 나누기", n.Tasks[1].Text == "회의실\n 예약", n.Tasks[1].Text);
+        f.Undo(); Check("실행 취소", n.Tasks[1].Text == "회의실 예약", n.Tasks[1].Text);
+        f.SelectAll(); Press(w, Enter, Alt);
+        Check("선택한 글은 줄바꿈으로 바뀜", n.Tasks[1].Text == "\n", n.Tasks[1].Text);
+        var paste = new DataObjectPastingEventArgs(new DataObject(DataFormats.UnicodeText, "가\r\n나\r\n"), false, DataFormats.UnicodeText);
+        f.SelectAll(); f.RaiseEvent(paste);
+        Check("붙여 넣은 줄을 유지", paste.CommandCancelled && n.Tasks[1].Text == "가\n나", n.Tasks[1].Text);
+        f.Text = "";
+        // 서식이 있는 글을 나눠도 서식이 남는다
+        n.Tasks[1].SetSpans(new() { new() { Text = "굵게\n둘째", Bold = true }, new() { Text = " 보통" } });
+        w.Close(); Core.Flush();
+        var s = new Store(dir); s.Load();
+        Check("줄바꿈과 서식 저장", s.Data.Notes.First(x => x.Id == n.Id).Tasks![1].Spans is [{ Text: "굵게\n둘째", Bold: true }, _]);
+        w = Core.OpenNote(n); Pump(200);
+        Fields()[1].InsertText("x"); // 다시 읽어도 줄이 유지되는지
+        Check("다시 열어도 줄 유지", n.Tasks[0].Text.Split('\n').Length == 3 && n.Tasks[1].Text == "x굵게\n둘째 보통", n.Tasks[1].Text);
+        Click(w, "일정표 넣기"); Pump(100); Click(w, "일정 추가"); Pump(150);
+        All<RichField>(w.ScheduleScroll).First().Text = "워크숍\n준비물 챙기기"; Pump(150);
+        Shot(w, Path.Combine(output, "lines.png"));
+        Click(w.TaskScroll, "작업 완료"); Pump(100);
+        Shot(w, Path.Combine(output, "lines-check.png"));
+        Pump(700);
+        Check("완료 목록에도 나눈 줄 그대로", n.Done[0].Text.Split('\n').Length == 3);
+        w.Sections.ToggleDone(); Shot(w, Path.Combine(output, "lines-done.png"));
+        Core.DeleteNote(n, w);
+        Core.Settings.ConfirmDelete = true;
+    }
+
+    static void TestAnniversary(string output, string dir)
+    {
+        Core.Settings.ConfirmDelete = false;
+        var today = new DateTime(2026, 12, 30);
+        Core.Today = () => today;
+        DateTime? Next(int m, int d, int y = 0, DateTime? at = null) => new Anniversary { Month = m, Day = d, StartYear = y }.Next(at ?? today);
+        Check("올해 지났으면 내년", Next(1, 11) == new DateTime(2027, 1, 11) && Next(12, 31) == new DateTime(2026, 12, 31));
+        Check("당일은 오늘", Next(12, 30) == today);
+        Check("2월 29일", Next(2, 29) == new DateTime(2027, 2, 28) && Next(2, 29, 0, new(2028, 1, 1)) == new DateTime(2028, 2, 29) && Next(2, 29, 0, new(2027, 3, 1)) == new DateTime(2028, 2, 29));
+        Check("아직 시작하지 않은 해", Next(5, 1, 2028) == new DateTime(2028, 5, 1));
+        Check("날짜를 덜 고르면 없음", Next(5, 0) == null && Next(0, 5) == null);
+
+        var w = Core.NewNote(null);
+        var n = w.Note;
+        w.TitleBox.Text = "가족"; w.Left = 300; w.Top = 40;
+        Click(w, "기념일 넣기"); Pump(200);
+        Check("일정표 없이 따로 넣기", n.Anniversaries?.Count == 1 && n.Schedule == null && n.Tasks == null && w.AnniversaryScroll.IsVisible);
+        Click(w, "기념일 추가"); Click(w, "기념일 추가"); Pump(200);
+        List<Grid> Rows() => All<Grid>(w.AnniversaryScroll).Where(g => g.Tag is Anniversary).ToList();
+        Grid Of(string name) => Rows().First(g => ((Anniversary)g.Tag).Text == name);
+        void Pick(Grid row, string combo, int value) { var c = Named(row, combo); c.SelectedItem = c.Items.Cast<ComboBoxItem>().First(i => (int)i.Tag == value); Pump(30); }
+        string Pill(Grid row) => All<Border>(row).Where(b => b.IsVisible && b.Child is TextBlock).Select(b => ((TextBlock)b.Child).Text).FirstOrDefault(t => t.StartsWith("D-") || t == "오늘") ?? "";
+        Button Since(Grid row) => All<Button>(row).First(b => b.Content is string c && (c.EndsWith("주년") || c.EndsWith("년")));
+        var names = new[] { "입사일", "결혼기념일", "엄마 생신" };
+        for (int i = 0; i < 3; i++) All<RichField>(Rows()[i]).First().Text = names[i];
+        Check("날짜를 고르기 전에는 남은 날 없음", Pill(Of("입사일")) == "");
+        Pick(Of("입사일"), "기념일 월", 9); Pick(Of("입사일"), "기념일 일", 20);
+        Pick(Of("엄마 생신"), "기념일 월", 3); Pick(Of("엄마 생신"), "기념일 일", 2);
+        Pick(Of("결혼기념일"), "기념일 월", 1); Pick(Of("결혼기념일"), "기념일 일", 11);
+        string Order() => string.Join(",", Rows().Select(g => ((Anniversary)g.Tag).Text));
+        Check("가까운 날이 위로", Order() == "결혼기념일,엄마 생신,입사일" && n.Anniversaries!.Select(a => a.Text).SequenceEqual(Order().Split(',')), Order());
+        Check("남은 날", Pill(Of("결혼기념일")) == "D-12" && Pill(Of("엄마 생신")) == "D-62" && Pill(Of("입사일")) == "D-264", Pill(Of("입사일")));
+        Click(Of("결혼기념일"), "시작 연도를 넣어 몇 주년인지 표시"); Pump(100);
+        var year = Named(Of("결혼기념일"), "시작 연도");
+        Check("연도 목록이 열림", year.IsDropDownOpen && year.Items.Count > 100);
+        year.SelectedItem = year.Items.Cast<ComboBoxItem>().First(i => (int)i.Tag == 2022); year.IsDropDownOpen = false; Pump(100);
+        Check("시작 연도를 넣으면 몇 주년", (string)Since(Of("결혼기념일")).Content == "5주년" && n.Anniversaries![0].StartYear == 2022);
+        w.TitleBox.Focus(); Pump(100);
+        bool over = Of("엄마 생신").IsMouseOver;
+        Check("연도가 없으면 평소에는 숨김", over || (!Since(Of("엄마 생신")).IsVisible && Since(Of("결혼기념일")).IsVisible));
+        Shot(w, Path.Combine(output, "anniversary.png"));
+        w.Width = 270; Pump(100); Shot(w, Path.Combine(output, "anniversary-narrow.png")); w.Width = 344; Pump(100);
+
+        today = new DateTime(2027, 1, 11); Core.NewDay(); Pump(100);
+        Check("날이 바뀌면 당일 강조", Pill(Of("결혼기념일")) == "오늘" && Order().StartsWith("결혼기념일"));
+        Core.Settings.Theme = "Dark"; Core.ApplyTheme(); Shot(w, Path.Combine(output, "anniversary-today-dark.png")); Core.Settings.Theme = "Light"; Core.ApplyTheme();
+        today = new DateTime(2027, 1, 12); Core.NewDay(); Pump(100);
+        Check("지나면 내년으로 넘어가 맨 아래로", Order() == "엄마 생신,입사일,결혼기념일" && Pill(Of("결혼기념일")) == "D-364" && (string)Since(Of("결혼기념일")).Content == "6주년", Order());
+        Click(Of("결혼기념일"), "2022년부터 (눌러서 바꾸기)"); Pump(50);
+        year = Named(Of("결혼기념일"), "시작 연도"); year.SelectedIndex = 0; year.IsDropDownOpen = false; Pump(50);
+        Check("시작 연도 지우기", n.Anniversaries!.Last().StartYear == 0 && (string)Since(Of("결혼기념일")).Content == "+주년");
+
+        Click(w, "작업 항목 넣기"); Click(w, "일정표 넣기"); Pump(150);
+        double Y(FrameworkElement e) => e.TranslatePoint(new Point(), w.Root).Y;
+        Check("나중에 넣은 항목은 아래로", Y(w.AnniversaryScroll) < Y(w.TaskScroll) && Y(w.TaskScroll) < Y(w.ScheduleScroll));
+        Check("통째로 옮기기", w.Flow.Step("Anniversaries", 1) && w.Flow.Step("Anniversaries", 1) && !w.Flow.Step("Anniversaries", 1)); Pump(100);
+        Check("맨 아래에 놓임", Y(w.AnniversaryScroll) > Y(w.ScheduleScroll) && w.AnniversaryScroll.ScrollableHeight < 1);
+        Shot(w, Path.Combine(output, "anniversary-all.png"));
+        Core.Flush();
+        var s = new Store(dir); s.Load();
+        var saved = s.Data.Notes.First(x => x.Id == n.Id);
+        Check("저장", saved.Anniversaries!.Count == 3 && saved.Anniversaries[0] is { Text: "엄마 생신", Month: 3, Day: 2 } && saved.Blocks().SequenceEqual(n.Blocks()));
+        Check("검색", n.Matches("생신") && n.BodyText.Contains("3월 2일 엄마 생신"));
+        Check("1.1에서 저장한 순서 읽기", new Note { Order = new() { "Tasks", "Text", "Schedule" } }.Blocks().SequenceEqual(new[] { "Tasks", "Text", "Schedule", "Anniversaries" }));
+        Click(w, "기념일 삭제"); Pump(50); Check("하나 삭제", n.Anniversaries.Count == 2);
+        Click(w, "기념일 전체 삭제"); Pump(50); Check("전체 삭제", n.Anniversaries == null && !w.AnniversaryScroll.IsVisible && n.Schedule != null);
+        Core.DeleteNote(n, w);
+        Core.Today = () => DateTime.Today;
+        Core.Settings.ConfirmDelete = true;
     }
 
     /// <summary>작업 완료, 완료 목록 펼치기와 닫기, 되돌리기를 확인한다.</summary>
@@ -884,7 +1035,7 @@ static class Program
         bool Overlap(NoteImage x, NoteImage y) { var r = Rect.Intersect(p.Shown(x), p.Shown(y)); return !r.IsEmpty && r.Width > 1 && r.Height > 1; }
         double TextTop() => w.Editor.TranslatePoint(new Point(), w.Root).Y;
         double TextBottom() => w.Editor.TranslatePoint(new Point(0, w.Editor.ActualHeight), w.Root).Y;
-        double Mid(NoteImage i) => (i.Zone switch { 0 => w.Board0, 1 => w.Board1, 2 => w.Board2, 4 => w.Board4, _ => w.FreeBoard }).TranslatePoint(new Point(0, p.Shown(i).Y + p.Shown(i).Height / 2), w.Root).Y;
+        double Mid(NoteImage i) => (i.Zone switch { 0 => w.Board0, 1 => w.Board1, 2 => w.Board2, 4 => w.Board4, 5 => w.Board5, _ => w.FreeBoard }).TranslatePoint(new Point(0, p.Shown(i).Y + p.Shown(i).Height / 2), w.Root).Y;
 
         var a = Add(Colors.SteelBlue, 200, 100);
         Check("이미지 처음 크기", p.Shown(a).Width == 200 && p.Shown(a).Height == 100, p.Shown(a).ToString());
@@ -959,7 +1110,7 @@ static class Program
         p.Drop(big, new Point(12, top), top); Pump(200);
         Check("이미지가 잘리지 않게 메모가 길어짐", w.Zone0.ScrollableHeight < 1 && w.Zone4.ScrollableHeight < 1 && w.Zone2.ScrollableHeight < 1 && w.ActualHeight >= h, $"{w.Zone0.ScrollableHeight} {w.Zone2.ScrollableHeight}");
         w.Height = 330; Pump(100);
-        Check("메모를 줄여도 도구 막대가 보임", w.Toolbar.TranslatePoint(new Point(0, w.Toolbar.ActualHeight), w.Root).Y <= w.Root.ActualHeight + 1 && w.Zone0.ScrollableHeight > 0);
+        Check("메모를 줄여도 도구 막대가 보임", w.Toolbar.TranslatePoint(new Point(0, w.Toolbar.ActualHeight), w).Y <= w.ActualHeight + 1 && w.Zone0.ScrollableHeight > 0);
         double saved = big.Width;
         w.Width = 280; Pump(100);
         Check("좁혀도 저장된 크기는 유지", p.Shown(big).Right <= w.Root.ActualWidth - 23 && big.Width == saved);
@@ -1012,8 +1163,10 @@ static class Program
                     case "guide": GuideShots(output); break;           // 사용 가이드에 넣을 화면 만들기(테스트 아님)
                     case "rename": TestRename(output); break;          // 예전 이름에서 메모와 자동 실행 이어받기
                     case "done": TestDone(output, dir); break;         // 작업 완료와 완료 목록
+                    case "lines": TestLines(output, dir); break;       // Alt+Enter 줄바꿈
+                    case "anniversary": TestAnniversary(output, dir); break;
                     case "fold": TestFold(output, dir); break;         // 기능바에 맞춰 접고 펼치기
-                    default: Check("테스트 이름: " + group, false, "sections, images, drawing, blocks, toolbar, fold, range, hint, startup, rename, done 중 하나"); break;
+                    default: Check("테스트 이름: " + group, false, "sections, images, drawing, blocks, toolbar, fold, range, hint, startup, rename, done, lines, anniversary 중 하나"); break;
                 }
             SourceTracker.Stop();
             Console.WriteLine(_failed == 0 ? "모두 통과" : $"{_failed}개 실패");
@@ -1138,6 +1291,8 @@ static class Program
         TestStartup(dir);
         TestRename(output);
         TestDone(output, dir);
+        TestLines(output, dir);
+        TestAnniversary(output, dir);
         // 목록에서 클릭하면 맨 앞으로
         Core.RefreshLists(); Pump();
         int Depth(Window x)

@@ -30,8 +30,8 @@ class ImageLayer
     public ImageLayer(NoteWindow window)
     {
         _w = window;
-        _boards = new[] { window.Board0, window.Board1, window.Board2, window.FreeBoard, window.Board4 };
-        _scrolls = new[] { window.Zone0, window.Zone1, window.Zone2, null, window.Zone4 };
+        _boards = new[] { window.Board0, window.Board1, window.Board2, window.FreeBoard, window.Board4, window.Board5 };
+        _scrolls = new[] { window.Zone0, window.Zone1, window.Zone2, null, window.Zone4, window.Zone5 };
     }
 
     List<NoteImage> In(int zone) => _w.Note.Images.Where(i => i.Zone == zone).ToList();
@@ -154,7 +154,7 @@ class ImageLayer
         var order = _w.Note.Blocks();
         int from = 0;           // 바로 위 블록 다음 자리
         double line = double.NaN;
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < order.Count; i++)
         {
             var host = _w.Flow.Host(order[i]);
             if (!_w.Flow.IsShown(order[i])) continue;
@@ -163,7 +163,7 @@ class ImageLayer
             from = i + 1;
             line = top + host.ActualHeight;
         }
-        return (Pick(from, 3), line);
+        return (Pick(from, order.Count), line);
 
         // 숨은 블록 때문에 자리가 여러 개로 나뉘어 있으면 이미 이미지가 있는 쪽을 쓴다.
         int Pick(int lo, int hi)
@@ -497,8 +497,8 @@ class ImageLayer
             int text = _layer._w.Note.Blocks().IndexOf(BlockFlow.Text);
             foreach (var (label, zone) in new[] { ("글 위쪽에 놓기", BlockFlow.GapZones[text]), ("글 아래쪽에 놓기", BlockFlow.GapZones[text + 1]) })
                 if (_image.Zone != zone) Add(label, () => _layer.MoveToZone(_image, zone));
-            if (_image.Zone != BlockFlow.GapZones[3] && (_layer._w.Note.Tasks != null || _layer._w.Note.Schedule != null))
-                Add("맨 아래에 놓기", () => _layer.MoveToZone(_image, BlockFlow.GapZones[3]));
+            if (_image.Zone != BlockFlow.GapZones[^1] && (_layer._w.Note.Tasks != null || _layer._w.Note.Schedule != null || _layer._w.Note.Anniversaries != null))
+                Add("맨 아래에 놓기", () => _layer.MoveToZone(_image, BlockFlow.GapZones[^1]));
             if (_image.Zone != Free) Add("자유롭게 띄우기 (글과 겹침)", () => _layer.MoveToZone(_image, Free));
             Add("다른 이름으로 저장...", () => NoteWindow.SaveImageAs(_image, _layer._w));
             Add("이미지 삭제", () => _layer._w.RemoveImage(_image));
