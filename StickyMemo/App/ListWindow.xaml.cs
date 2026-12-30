@@ -281,6 +281,7 @@ public partial class ListWindow : Window
     void ShowPage(FrameworkElement page)
     {
         foreach (var p in new FrameworkElement[] { ListPage, TrashPage, SettingsPage }) p.Visibility = p == page ? Visibility.Visible : Visibility.Collapsed;
+        Toolbar.Visibility = page == TrashPage ? Visibility.Collapsed : Visibility.Visible; // 휴지통에서는 되살리거나 지우는 일만 한다.
         BackButton.Visibility = page == ListPage ? Visibility.Collapsed : Visibility.Visible;
         PageTitle.Text = page == SettingsPage ? "설정" : page == TrashPage ? "휴지통" : "내 메모";
         if (page == TrashPage) { UpdateLayout(); RefreshTrash(); }
@@ -333,7 +334,7 @@ public partial class ListWindow : Window
 
     void New_Click(object s, RoutedEventArgs e) => Core.NewNote(this);
     void Back_Click(object s, RoutedEventArgs e) => ShowSettings(false);
-    void Trash_Click(object s, RoutedEventArgs e) => ShowPage(TrashPage.IsVisible ? ListPage : TrashPage);
+    void Trash_Click(object s, RoutedEventArgs e) => ShowPage(TrashPage);
     void Settings_Click(object s, RoutedEventArgs e) => ShowSettings(!SettingsPage.IsVisible);
     void Close_Click(object s, RoutedEventArgs e) => Close();
     void Dock_Click(object s, RoutedEventArgs e) => SetDocked(DockButton.IsChecked == true);

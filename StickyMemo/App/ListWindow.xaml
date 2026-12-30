@@ -85,7 +85,7 @@
           </Grid>
         </DockPanel>
 
-        <DockPanel x:Name="TrashPage" Grid.Row="1" Margin="16,2,8,0" Visibility="Collapsed">
+        <DockPanel x:Name="TrashPage" Grid.Row="1" Margin="16,2,8,14" Visibility="Collapsed">
           <DockPanel DockPanel.Dock="Top" Margin="2,0,8,10" LastChildFill="False">
             <TextBlock Text="30일이 지나면 완전히 지워집니다." Foreground="{DynamicResource NoteSub}" FontSize="12" VerticalAlignment="Center"/>
             <Button x:Name="EmptyButton" DockPanel.Dock="Right" Style="{StaticResource BoxButton}" Content="비우기" MinWidth="0" Height="28" Click="Empty_Click"/>

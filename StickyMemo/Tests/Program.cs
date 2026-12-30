@@ -955,7 +955,11 @@ static class Program
         Check("30일이 지나면 이미지까지 삭제", !Core.Trash.Contains(note) && !File.Exists(file) && Core.Trash.Count == 1);
         Core.Purge(Core.Trash); Pump(100);
         Check("비우면 안내 문구", Core.List.TrashEmpty.IsVisible && !Core.List.EmptyButton.IsVisible);
-        Core.List.ShowSettings(false); ToastWindow.Current?.Close();
+        Check("휴지통에서는 기능바가 안 보임", !Core.List.Toolbar.IsVisible && Core.List.BackButton.IsVisible);
+        Core.List.ShowSettings(true); Pump(50); Check("설정에서는 기능바가 보임", Core.List.Toolbar.IsVisible);
+        Core.List.ShowTrash(); Pump(50); Core.List.BackButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); Pump(50);
+        Check("목록으로 돌아오면 다시 보임", Core.List.ListPage.IsVisible && Core.List.Toolbar.IsVisible);
+        ToastWindow.Current?.Close();
         Core.Settings.ConfirmDelete = true;
     }
 
